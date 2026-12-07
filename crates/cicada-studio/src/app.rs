@@ -1,30 +1,101 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
 use cicada_audio::player::Player;
-use cicada_core::{Diagnostic, Program, SectionKind};
-use cicada_visual::palette::role_color;
+use cicada_core::ast::Atom;
+use cicada_core::pattern::Slot;
+use cicada_core::{Diagnostic, Program, SectionKind, Track};
 use cicada_visual::timeline::Role;
 use cicada_visual::{FrameState, Options, Visualizer};
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Layout, RichText, Sense, Stroke, TextureHandle,
-    TextureOptions, vec2,
+    self, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, TextureHandle,
+    TextureOptions, pos2, vec2,
 };
 
+use crate::import;
 use crate::jobs::{self, Export, Loaded};
-use crate::theme::{self, ACCENT, DIM, OK};
-use crate::{editor, screenshot::Screenshot};
+use crate::theme::{self, THEMES, Theme};
+use crate::widgets::{self, Icon, round_button};
+use crate::{editing, editor, screenshot::Screenshot};
+
+mod files;
+mod importing;
+mod learn;
+mod linking;
+mod panels;
+mod session;
+mod tracks;
+mod typing;
+mod updates;
+mod windows;
+
+use files::{Doc, Scratch};
+use learn::Learning;
+use updates::Updates;
 
 const PREVIEW: [u32; 2] = [960, 540];
 /// Espera tras la última tecla antes de recompilar.
 const COMPILE_DELAY: f64 = 0.25;
-const NEW_FILE: &str = "bpm 180\nseed 1\n\nkick x...x...x...x...\nhat  ..x...x...x...x.\n";
+/// Una pieza nueva ya se mueve: tres secciones y un bajo para empezar a
+/// cambiar cosas.
+const NEW_FILE: &str = "\
+title \"Nueva pieza\"
+bpm 190
+seed 1
 
+bajo = synth saw gain 0.5 lpf 900
+
+hat x?x?x?x?x?x?x?x? gain 0.5
+
+intro 4:
+  energy 0.3
+  kick x...x...x...x...
+
+build 4:
+  energy 0.6
+  kick  x...x...x...x...
+  snare ....x.......[xx]x
+  bajo  C1 ~ C1 ~
+
+drop 8:
+  energy 1
+  kick  X...x...X...x... dist 0.85
+  snare ....x.......x...
+  bajo  C1 C1 G0 C1
+";
+/// Claves con las que se recuerdan la última pieza abierta y el tema.
+const LAST_FILE: &str = "ultima-pieza";
+const THEME: &str = "tema";
+const TABS: &str = "pestanas";
+const SEEN: &str = "guias-vistas";
+const SPLIT: &str = "division";
+const EDITOR_SIZE: &str = "letra-editor";
+/// Qué parte del ancho se lleva el editor al principio, y entre qué límites.
+const DEFAULT_SPLIT: f32 = 0.48;
+const SPLIT_RANGE: (f32, f32) = (0.3, 0.62);
+/// La letra del código: la de siempre y lo que se puede agrandar o achicar.
+const EDITOR_DEFAULT_SIZE: f32 = 14.0;
+const EDITOR_SIZES: (f32, f32) = (10.0, 28.0);
+/// Lo que tarda en irse un aviso de la barra de estado. Los errores se quedan.
+const MESSAGE_TIME: Duration = Duration::from_secs(6);
+/// Ancho del bloque de transporte, centrado en la barra superior.
+const TRANSPORT_WIDTH: f32 = 300.0;
+/// Hueco entre ventanas, como en un escritorio en mosaico.
+const GAP: f32 = 12.0;
+const BAR_HEIGHT: f32 = 46.0;
+/// Ancho de la ventana de datos, junto a las pistas.
+const INFO_WIDTH: f32 = 230.0;
+/// Alto de la ventana de secciones.
+const TIMELINE_HEIGHT: f32 = 76.0;
+/// Ancho de una notificación.
+const TOAST_WIDTH: f32 = 360.0;
+
+/// Lo que espera a la respuesta de «¿guardar los cambios?».
 enum Pending {
-    Close,
-    New,
-    Open,
+    /// Cerrar la pestaña activa.
+    CloseTab,
 }
 
 enum Dialog {
@@ -32,15 +103,68 @@ enum Dialog {
     NoFfmpeg,
 }
 
+struct Message {
+    text: String,
+    error: bool,
+    at: Instant,
+}
+
+impl Message {
+    fn visible(&self) -> bool {
+        self.error || self.at.elapsed() < MESSAGE_TIME
+    }
+}
+
+/// El botón que se pulsó en un diálogo.
+enum Choice {
+    Cancel,
+    Save,
+    Discard,
+    InstallFfmpeg,
+}
+
 pub struct Studio {
+    /// La pieza activa; las demás pestañas esperan en `tabs`.
     path: Option<PathBuf>,
     source: String,
     saved: String,
+    scratch: Option<Scratch>,
+    doc_id: u64,
+    tabs: Vec<Doc>,
+    /// Cuál de `tabs` es la activa.
+    tab: usize,
+    next_doc: u64,
+    /// La pestaña a la que volver tras cerrar otra que tenía cambios.
+    back_to: Option<u64>,
+    /// Pistas silenciadas y la que suena sola, por nombre: así aguantan
+    /// mientras se edita. Solo cambian lo que se oye.
+    muted: Vec<String>,
+    solo: Option<String>,
+    /// Las pistas que faltan en el audio cargado.
+    rendered_mute: Vec<usize>,
+    /// La sección que se repite, por su índice.
+    looping: Option<usize>,
+    /// Si hay una versión nueva y cómo va su instalación.
+    updates: Updates,
+    update_open: bool,
+    /// Empezar a sonar en cuanto compile: lo pide «probar» en una guía.
+    autoplay: bool,
+    guides: Vec<crate::guide::Guide>,
+    /// El panel de las guías, si está abierto.
+    learning: Option<Learning>,
+    /// Las guías que se terminaron.
+    seen: Vec<bool>,
+    /// El diálogo de importar, si está abierto.
+    importing: Option<importing::Importing>,
+    /// El diálogo de traer un tema desde un enlace, si está abierto.
+    linking: Option<linking::Linking>,
 
     /// Texto de la última compilación y sus errores.
     compiled: String,
     edited_at: f64,
     diagnostics: Vec<Diagnostic>,
+    /// Lo que midió la lista de errores, para darle su sitio.
+    diag_height: f32,
     generation: u64,
     rendering: Option<Receiver<Result<Loaded, String>>>,
 
@@ -49,6 +173,15 @@ pub struct Studio {
     /// El render que está sonando, para poder recargar las visuales sin
     /// volver a calcular el audio.
     audio: Option<Arc<[f32]>>,
+    /// Cuánto suena cada pista del audio cargado, para los medidores.
+    levels: Arc<cicada_audio::Levels>,
+    /// El fader que se está moviendo: la pista, la línea donde se declara y
+    /// su `gain` nuevo, que se ve al momento aunque la pieza aún no se haya
+    /// vuelto a compilar.
+    fader: Option<(String, usize, f32)>,
+    /// Lo que debe seleccionar el editor en el próximo frame: un nombre de
+    /// pista o un error, por su posición en el código.
+    jump_to: Option<cicada_core::diag::Pos>,
     loaded_source: String,
     loaded_generation: u64,
 
@@ -56,35 +189,98 @@ pub struct Studio {
     sample_rate: u32,
     vis: Option<Visualizer>,
     preview: Option<TextureHandle>,
-    logo: Option<TextureHandle>,
     state: Option<FrameState>,
     drawn: Option<(u64, f64)>,
 
     export: Option<Export>,
-    message: Option<(String, bool)>,
+    message: Option<Message>,
     dialog: Option<Dialog>,
     allow_close: bool,
+    /// Cuándo se escribió la sesión por última vez y qué decía.
+    session_at: f64,
+    session_text: String,
     title: String,
     screenshot: Option<Screenshot>,
+    /// Índice en [`THEMES`].
+    theme: usize,
+    /// Qué parte del ancho se lleva el editor.
+    split: f32,
+    /// El tamaño de la letra del código, que se cambia con Ctrl + rueda.
+    editor_size: f32,
+    /// El código maquetado en el frame anterior y dónde: para saber qué hay
+    /// bajo el ratón antes de dibujarlo otra vez.
+    editor_galley: Option<(Arc<egui::Galley>, egui::Pos2)>,
+    /// Lo que se ha girado la rueda sin llegar a un paso entero: para ajustar
+    /// números con Alt y la letra con Ctrl.
+    wheel: f32,
+    zoom: f32,
+    /// Lo que ocupan las islas de la barra con sus palabras, y si ahora no
+    /// caben y se quedan en iconos.
+    bar_widths: [f32; 2],
+    compact_bar: bool,
+    /// La vista previa desenfocada que hace de fondo.
+    wallpaper: Option<TextureHandle>,
 }
 
 impl Studio {
-    pub fn new(file: Option<PathBuf>, screenshot: Option<Screenshot>) -> Studio {
+    pub fn new(
+        storage: Option<&dyn eframe::Storage>,
+        file: Option<PathBuf>,
+        screenshot: Option<Screenshot>,
+    ) -> Studio {
         let (player, message) = match Player::new() {
             Ok(p) => (Some(p), None),
-            Err(e) => (None, Some((format!("Sin salida de audio: {e}"), true))),
+            Err(e) => (None, Some(format!("Sin salida de audio: {e}"))),
+        };
+        let first = Doc {
+            id: 1,
+            path: None,
+            source: NEW_FILE.into(),
+            saved: NEW_FILE.into(),
+            scratch: None,
         };
         let mut studio = Studio {
             path: None,
-            source: String::new(),
-            saved: String::new(),
+            source: NEW_FILE.into(),
+            saved: NEW_FILE.into(),
+            scratch: None,
+            doc_id: 1,
+            tabs: vec![first],
+            tab: 0,
+            next_doc: 1,
+            back_to: None,
+            muted: Vec::new(),
+            solo: None,
+            rendered_mute: Vec::new(),
+            looping: None,
+            updates: Updates::Idle,
+            update_open: false,
+            autoplay: false,
+            guides: crate::GUIDES
+                .iter()
+                .map(|g| crate::guide::Guide::parse(g))
+                .collect(),
+            learning: None,
+            importing: None,
+            linking: None,
+            seen: (0..crate::GUIDES.len())
+                .map(|i| {
+                    storage
+                        .and_then(|s| s.get_string(SEEN))
+                        .is_some_and(|seen| seen.split(',').any(|n| n == i.to_string()))
+                })
+                .collect(),
             compiled: String::new(),
             edited_at: f64::NEG_INFINITY,
             diagnostics: Vec::new(),
+            diag_height: 0.0,
             generation: 0,
             rendering: None,
             program: None,
             audio: None,
+            levels: Arc::default(),
+            fader: None,
+            jump_to: None,
             loaded_source: String::new(),
             loaded_generation: 0,
             sample_rate: player
@@ -93,48 +289,122 @@ impl Studio {
             player,
             vis: None,
             preview: None,
-            logo: None,
             state: None,
             drawn: None,
             export: None,
-            message,
+            message: None,
             dialog: None,
             allow_close: false,
+            session_at: f64::NEG_INFINITY,
+            session_text: String::new(),
             title: String::new(),
             screenshot,
+            theme: storage
+                .and_then(|s| s.get_string(THEME))
+                .and_then(|name| THEMES.iter().position(|t| t.name == name))
+                .unwrap_or(theme::DEFAULT),
+            split: storage
+                .and_then(|s| s.get_string(SPLIT))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(DEFAULT_SPLIT)
+                .clamp(SPLIT_RANGE.0, SPLIT_RANGE.1),
+            editor_size: storage
+                .and_then(|s| s.get_string(EDITOR_SIZE))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(EDITOR_DEFAULT_SIZE)
+                .clamp(EDITOR_SIZES.0, EDITOR_SIZES.1),
+            editor_galley: None,
+            wheel: 0.0,
+            zoom: 0.0,
+            bar_widths: [0.0; 2],
+            compact_bar: false,
+            wallpaper: None,
         };
-        match file.or_else(crate::default_file) {
-            Some(path) => studio.open_path(&path),
-            None => studio.new_file(),
+        // Las capturas pueden pedir un tema: así se documentan todos.
+        if studio.screenshot.is_some()
+            && let Ok(name) = std::env::var("CICADA_STUDIO_TEMA")
+            && let Some(i) = THEMES.iter().position(|t| t.name == name)
+        {
+            studio.theme = i;
+        }
+        // Vuelven las pestañas de la última vez, y al frente la pieza que se
+        // pidió abrir, la última que estaba delante o, la primera vez, la
+        // bienvenida.
+        // Primero la sesión, con lo que no se había guardado; si no hay,
+        // las pestañas que recordaba eframe.
+        let restored = studio.screenshot.is_none() && studio.restore_session();
+        if !restored {
+            let tabs = storage.and_then(|s| s.get_string(TABS)).unwrap_or_default();
+            for path in tabs.lines().map(PathBuf::from).filter(|p| p.is_file()) {
+                studio.open_path(&path);
+            }
+        }
+        let last = storage
+            .and_then(|s| s.get_string(LAST_FILE))
+            .map(PathBuf::from)
+            .filter(|path| path.is_file() && !restored);
+        if let Some(path) = file
+            .or(last)
+            .or_else(|| (!restored).then(crate::welcome).flatten())
+        {
+            studio.open_path(&path);
+        }
+        if let Some(message) = message {
+            studio.error(message);
+        }
+        if studio.screenshot.is_some() {
+            studio.capture_guide();
+        } else {
+            studio.check_updates(false);
         }
         studio
     }
 
-    fn dirty(&self) -> bool {
-        self.source != self.saved
+    /// Para documentar las guías y el importador: `CICADA_STUDIO_GUIA="3:2"`
+    /// abre el paso 2 de la guía 3 (`todas`, el catálogo),
+    /// `CICADA_STUDIO_PROBAR=1` pulsa «probar» y `CICADA_STUDIO_IMPORTAR`
+    /// abre el diálogo de importar con ese archivo.
+    fn capture_guide(&mut self) {
+        if let Ok(file) = std::env::var("CICADA_STUDIO_IMPORTAR") {
+            self.start_import(vec![PathBuf::from(file)]);
+        }
+        let Ok(spec) = std::env::var("CICADA_STUDIO_GUIA") else {
+            return;
+        };
+        let (guide, step) = spec.split_once(':').unwrap_or((&spec, "1"));
+        let guide = guide.parse::<usize>().ok().and_then(|g| g.checked_sub(1));
+        let step = step.parse::<usize>().unwrap_or(1).saturating_sub(1);
+        self.learning = Some(Learning { guide, step });
+        if let Some(g) = guide
+            && std::env::var("CICADA_STUDIO_PROBAR").is_ok()
+            && let Some(code) = self
+                .guides
+                .get(g)
+                .and_then(|g| g.steps.get(step)?.code.clone())
+        {
+            let title = format!("prueba · {}", self.guides[g].title.to_lowercase());
+            self.try_example(&code, title, learn::guide_folder());
+        }
     }
 
-    fn name(&self) -> String {
-        self.path.as_ref().and_then(|p| p.file_name()).map_or_else(
-            || "sin título.cicada".into(),
-            |n| n.to_string_lossy().into_owned(),
-        )
-    }
-
-    fn base_dir(&self) -> PathBuf {
-        self.path
-            .as_ref()
-            .and_then(|p| p.parent())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
+    pub fn theme(&self) -> &'static Theme {
+        &THEMES[self.theme]
     }
 
     fn info(&mut self, text: impl Into<String>) {
-        self.message = Some((text.into(), false));
+        self.message = Some(Message {
+            text: text.into(),
+            error: false,
+            at: Instant::now(),
+        });
     }
 
     fn error(&mut self, text: impl Into<String>) {
-        self.message = Some((text.into(), true));
+        self.message = Some(Message {
+            text: text.into(),
+            error: true,
+            at: Instant::now(),
+        });
     }
 
     fn time(&self) -> f64 {
@@ -143,92 +413,6 @@ impl Studio {
 
     fn playing(&self) -> bool {
         self.player.as_ref().is_some_and(Player::is_playing)
-    }
-
-    // ── Archivos ──────────────────────────────────────────────────────────
-
-    fn reset_document(&mut self, path: Option<PathBuf>, text: String) {
-        self.path = path;
-        self.source = text.clone();
-        self.saved = text;
-        self.compiled.clear();
-        self.edited_at = f64::NEG_INFINITY;
-        if let Some(p) = &self.player {
-            p.pause();
-            p.seek(0.0);
-        }
-    }
-
-    fn open_path(&mut self, path: &Path) {
-        match std::fs::read_to_string(path) {
-            Ok(text) => {
-                self.reset_document(Some(path.to_path_buf()), text);
-                self.info(format!("Abierto {}", path.display()));
-            }
-            Err(e) => self.error(format!("No se pudo abrir {}: {e}", path.display())),
-        }
-    }
-
-    fn new_file(&mut self) {
-        self.reset_document(None, NEW_FILE.into());
-        self.saved.clear();
-    }
-
-    fn open_dialog(&mut self) {
-        let mut dialog = rfd::FileDialog::new().add_filter("CICADA", &["cicada"]);
-        if let Some(dir) = self.path.as_ref().and_then(|p| p.parent()) {
-            dialog = dialog.set_directory(dir);
-        }
-        if let Some(path) = dialog.pick_file() {
-            self.open_path(&path);
-        }
-    }
-
-    /// Guarda; si el archivo es nuevo, pregunta dónde. `false` si se canceló.
-    fn save(&mut self) -> bool {
-        let path = match &self.path {
-            Some(p) => p.clone(),
-            None => {
-                let mut dialog = rfd::FileDialog::new()
-                    .add_filter("CICADA", &["cicada"])
-                    .set_file_name("pieza.cicada");
-                if let Some(dir) = crate::documents_dir() {
-                    dialog = dialog.set_directory(dir);
-                }
-                match dialog.save_file() {
-                    Some(p) => p,
-                    None => return false,
-                }
-            }
-        };
-        match std::fs::write(&path, &self.source) {
-            Ok(()) => {
-                self.saved = self.source.clone();
-                self.info(format!("Guardado {}", path.display()));
-                self.path = Some(path);
-                true
-            }
-            Err(e) => {
-                self.error(format!("No se pudo guardar: {e}"));
-                false
-            }
-        }
-    }
-
-    fn request(&mut self, action: Pending) {
-        if self.dirty() {
-            self.dialog = Some(Dialog::Unsaved(action));
-        } else {
-            self.run(action);
-        }
-    }
-
-    fn run(&mut self, action: Pending) {
-        match action {
-            Pending::New => self.new_file(),
-            Pending::Open => self.open_dialog(),
-            Pending::Close => self.allow_close = true,
-        }
     }
 
     // ── Compilación y recarga en caliente ────────────────────────────────
@@ -254,8 +438,10 @@ impl Studio {
                 // Si la pieza suena igual que la que ya está cargada, basta
                 // con refrescar las visuales: renderizar de nuevo un minuto
                 // de música por retocar un comentario se nota al escribir.
+                let muted = self.mute_indices(&program);
                 if let (Some(current), Some(audio)) = (&self.program, self.audio.clone())
                     && current.sounds_like(&program)
+                    && muted == self.rendered_mute
                 {
                     let source = self.source.clone();
                     self.apply(
@@ -265,6 +451,7 @@ impl Studio {
                             program,
                             source,
                             audio,
+                            levels: self.levels.clone(),
                         },
                     );
                     return;
@@ -276,10 +463,81 @@ impl Studio {
                     self.source.clone(),
                     self.sample_rate,
                     self.base_dir(),
+                    muted.clone(),
                 ));
+                self.rendered_mute = muted;
             }
             Err(diags) => self.diagnostics = diags,
         }
+    }
+
+    /// Las pistas que no se oyen: las silenciadas o, si hay una sola, las
+    /// demás.
+    fn mute_indices(&self, program: &Program) -> Vec<usize> {
+        let index = |name: &str| program.tracks.iter().position(|t| t.name == name);
+        match self.solo.as_deref().and_then(index) {
+            Some(solo) => (0..program.tracks.len()).filter(|&i| i != solo).collect(),
+            None => self.muted.iter().filter_map(|n| index(n)).collect(),
+        }
+    }
+
+    /// Ctrl+L: repite la sección que suena; si ya se repite una, deja de
+    /// repetir.
+    fn toggle_loop_here(&mut self) {
+        if self.looping.is_some() {
+            self.set_looping(None);
+            self.info("Ya no se repite");
+            return;
+        }
+        let Some(i) = self.state.as_ref().map(|s| s.section) else {
+            return;
+        };
+        let name = self
+            .program
+            .as_ref()
+            .and_then(|p| p.sections.get(i))
+            .map(|s| s.name.clone());
+        self.set_looping(Some(i));
+        if let Some(name) = name {
+            self.info(format!("Repitiendo {name} · Ctrl+L para seguir"));
+        }
+    }
+
+    /// Repite la sección `section` mientras suena; `None` deja de repetir.
+    /// Si la reproducción está fuera de ella, salta a su principio.
+    fn set_looping(&mut self, section: Option<usize>) {
+        self.looping = section;
+        let range = self.refresh_loop();
+        if let (Some((start, end)), Some(p)) = (range, &self.player) {
+            let now = p.position();
+            if now < start || now >= end {
+                p.seek(start);
+            }
+        }
+    }
+
+    /// Pasa al reproductor el tramo de la sección que se repite, que se
+    /// mueve si la pieza cambia. Devuelve ese tramo, en segundos.
+    fn refresh_loop(&mut self) -> Option<(f64, f64)> {
+        let range = self.looping.and_then(|i| {
+            let program = self.program.as_ref()?;
+            let s = program.sections.get(i)?;
+            let spc = program.seconds_per_cycle();
+            Some((s.start as f64 * spc, (s.start + s.length) as f64 * spc))
+        });
+        if range.is_none() {
+            self.looping = None;
+        }
+        if let Some(p) = &self.player {
+            p.set_loop(range);
+        }
+        range
+    }
+
+    /// Vuelve a renderizar con lo que se oye ahora.
+    fn remix(&mut self) {
+        self.compiled.clear();
+        self.edited_at = f64::NEG_INFINITY;
     }
 
     fn poll_render(&mut self, ctx: &egui::Context) {
@@ -304,15 +562,20 @@ impl Studio {
             p.set_buffer(loaded.audio.clone());
         }
         self.audio = Some(loaded.audio.clone());
+        self.levels = loaded.levels.clone();
         let name = self.name();
         match &mut self.vis {
-            Some(vis) => vis.load(
-                &loaded.program,
-                &loaded.source,
-                &name,
-                &loaded.audio,
-                self.sample_rate,
-            ),
+            Some(vis) => {
+                if let Err(e) = vis.load(
+                    &loaded.program,
+                    &loaded.source,
+                    &name,
+                    &loaded.audio,
+                    self.sample_rate,
+                ) {
+                    self.error(format!("Vista previa: {e}"));
+                }
+            }
             None => {
                 let options = Options {
                     width: PREVIEW[0],
@@ -337,6 +600,13 @@ impl Studio {
         self.loaded_source = loaded.source;
         self.loaded_generation = loaded.generation;
         self.drawn = None;
+        self.refresh_loop();
+        if std::mem::take(&mut self.autoplay)
+            && let Some(p) = &self.player
+        {
+            p.seek(0.0);
+            p.play();
+        }
         ctx.request_repaint();
     }
 
@@ -358,6 +628,14 @@ impl Studio {
                     None => {
                         self.preview =
                             Some(ctx.load_texture("preview", image, TextureOptions::LINEAR))
+                    }
+                }
+                let blurred = widgets::blurred(rgba, PREVIEW[0] as usize, PREVIEW[1] as usize);
+                match &mut self.wallpaper {
+                    Some(tex) => tex.set(blurred, TextureOptions::LINEAR),
+                    None => {
+                        self.wallpaper =
+                            Some(ctx.load_texture("wallpaper", blurred, TextureOptions::LINEAR))
                     }
                 }
             }
@@ -448,28 +726,50 @@ impl eframe::App for Studio {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
 
-        if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.allow_close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.dialog = Some(Dialog::Unsaved(Pending::Close));
+        // Cerrar no pregunta: lo que no se ha guardado queda en la sesión y
+        // vuelve al abrir. Así también puede cerrarlo el instalador.
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.keep_session(None);
         }
         if self.allow_close {
+            self.keep_session(None);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        self.keep_session(Some(now));
 
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
-            self.save();
+            self.save_file();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
+            self.new_file();
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
-            self.request(Pending::Open);
+            self.open_dialog();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
+            self.close_tab(self.tab);
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Tab)) {
+            self.activate((self.tab + 1) % self.tabs.len());
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F1)) {
+            self.toggle_guides();
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5)) {
             self.toggle_play();
         }
+        // Repetir la sección que suena, o dejar de repetir, sin soltar el
+        // teclado.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::L)) {
+            self.toggle_loop_here();
+        }
 
+        self.dropped(&ctx);
         if self.source != self.compiled && now - self.edited_at >= COMPILE_DELAY {
             self.compile(&ctx);
         }
         self.poll_render(&ctx);
+        self.poll_updates(&ctx);
         self.poll_export();
         self.update_preview(&ctx);
         if let Some(shot) = &mut self.screenshot
@@ -492,11 +792,11 @@ impl eframe::App for Studio {
             self.title = title;
         }
 
-        self.toolbar(ui, &ctx);
-        self.status_bar(ui);
-        self.editor_panel(ui, now);
-        egui::CentralPanel::default_margins().show(ui, |ui| self.stage(ui));
+        egui::CentralPanel::no_frame().show(ui, |ui| self.layout(ui, now));
         self.dialogs(&ctx);
+        self.import_window(&ctx);
+        self.link_window(&ctx);
+        self.update_window(&ctx);
 
         if self.playing() || self.export.is_some() || self.screenshot.is_some() {
             // Con `request_repaint()` a secas la ventana repinta tan rápido
@@ -505,534 +805,56 @@ impl eframe::App for Studio {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         } else if self.rendering.is_some() || self.source != self.compiled {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        } else if let Some(message) = self.message.as_ref().filter(|m| m.visible()) {
+            // Para que el aviso se vaya aunque nadie mueva el ratón.
+            ctx.request_repaint_after(MESSAGE_TIME.saturating_sub(message.at.elapsed()));
         }
     }
-}
 
-// ── Paneles ──────────────────────────────────────────────────────────────
-
-impl Studio {
-    fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let logo = self.logo.get_or_insert_with(|| {
-                    let image = crate::icon_image();
-                    ctx.load_texture("logo", image, TextureOptions::LINEAR)
-                });
-                ui.image((logo.id(), vec2(24.0, 24.0)));
-                ui.label(
-                    RichText::new("CICADA")
-                        .family(theme::bold())
-                        .size(18.0)
-                        .color(ACCENT),
-                );
-                ui.label(RichText::new("Studio").size(15.0).color(DIM));
-                ui.separator();
-
-                if ui.button("Nuevo").clicked() {
-                    self.request(Pending::New);
-                }
-                if ui.button("Abrir…").on_hover_text("Ctrl+O").clicked() {
-                    self.request(Pending::Open);
-                }
-                if ui.button("Guardar").on_hover_text("Ctrl+S").clicked() {
-                    self.save();
-                }
-                ui.separator();
-
-                let ready = self.player.is_some() && self.program.is_some();
-                let label = if self.playing() {
-                    "⏸  Pausa"
-                } else {
-                    "▶  Reproducir"
-                };
-                let play = egui::Button::new(RichText::new(label).strong())
-                    .fill(Color32::from_rgb(110, 24, 20));
-                if ui.add_enabled(ready, play).on_hover_text("F5").clicked() {
-                    self.toggle_play();
-                }
-                if ui
-                    .add_enabled(ready, egui::Button::new("⏹"))
-                    .on_hover_text("Parar y volver al inicio")
-                    .clicked()
-                {
-                    self.stop();
-                }
-                let duration = self.player.as_ref().map_or(0.0, Player::duration);
-                ui.label(
-                    RichText::new(format!("{} / {}", clock(self.time()), clock(duration)))
-                        .monospace(),
-                );
-                if self.rendering.is_some() {
-                    ui.spinner();
-                }
-
-                if let Some(player) = &self.player {
-                    ui.separator();
-                    let mut volume = player.volume();
-                    ui.label(RichText::new("VOL").small().color(DIM));
-                    let slider = egui::Slider::new(&mut volume, 0.0..=1.0)
-                        .show_value(false)
-                        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
-                    if ui
-                        .add_sized([110.0, 18.0], slider)
-                        .on_hover_text(
-                            "Volumen de escucha. No cambia lo que se exporta:\n\
-                             el WAV y el vídeo salen siempre al nivel de la pieza.",
-                        )
-                        .changed()
-                    {
-                        player.set_volume(volume);
-                    }
-                    ui.label(
-                        RichText::new(format!("{:>3.0}%", volume * 100.0))
-                            .monospace()
-                            .color(DIM),
-                    );
-                }
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let can_export = self.program.is_some() && self.export.is_none();
-                    if ui
-                        .add_enabled(can_export, egui::Button::new("Exportar vídeo…"))
-                        .clicked()
-                    {
-                        self.export_video(ctx);
-                    }
-                    if ui
-                        .add_enabled(can_export, egui::Button::new("Exportar WAV…"))
-                        .clicked()
-                    {
-                        self.export_wav(ctx);
-                    }
-                });
+    /// Una captura no depende de dónde esté el ratón de verdad: o no hay
+    /// ratón, o está quieto donde diga la captura.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(shot) = &mut self.screenshot {
+            raw_input.events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::PointerMoved(_)
+                        | egui::Event::MouseMoved(_)
+                        | egui::Event::PointerButton { .. }
+                        | egui::Event::MouseWheel { .. }
+                        | egui::Event::PointerGone
+                )
             });
-            ui.add_space(4.0);
-        });
-    }
-
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Some(export) = &self.export {
-                    let p = export.progress();
-                    ui.add(egui::ProgressBar::new(p).desired_width(240.0).text(format!(
-                        "{} · {:.0}%",
-                        export.label,
-                        p * 100.0
-                    )));
-                }
-                match &self.message {
-                    Some((text, true)) => ui.label(RichText::new(text).color(ACCENT)),
-                    Some((text, false)) => ui.label(RichText::new(text).color(DIM)),
-                    None => ui.label(""),
-                };
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new("F5 reproducir · Ctrl+S guardar")
-                            .color(DIM)
-                            .small(),
-                    );
-                });
-            });
-        });
-    }
-
-    fn editor_panel(&mut self, ui: &mut egui::Ui, now: f64) {
-        egui::Panel::left("editor")
-            .resizable(true)
-            .default_size(640.0)
-            .size_range(380.0..=1100.0)
-            .show(ui, |ui| {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(self.name()).family(theme::bold()).size(15.0));
-                    if self.dirty() {
-                        ui.label(RichText::new("sin guardar").color(DIM).small());
-                    }
-                });
-                ui.add_space(4.0);
-
-                let diag_height = if self.diagnostics.is_empty() {
-                    30.0
-                } else {
-                    34.0 + 42.0 * self.diagnostics.len().min(4) as f32
-                };
-                let editor_height = (ui.available_height() - diag_height).max(120.0);
-
-                // Los pasos se iluminan solo si el texto es el que está sonando.
-                let active = match &self.state {
-                    Some(s) if self.source == self.loaded_source => s.active.clone(),
-                    _ => Vec::new(),
-                };
-                let errors = &self.diagnostics;
-                let font = FontId::monospace(15.0);
-                let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap: f32| {
-                    let job = editor::layout_job(text.as_str(), font.clone(), &active, errors);
-                    ui.ctx().fonts_mut(|f| f.layout_job(job))
-                };
-                let frame = egui::Frame::new()
-                    .fill(theme::EDITOR_BG)
-                    .inner_margin(10.0)
-                    .corner_radius(6.0);
-                let id = egui::Id::new("code-edit");
-                // Línea del cursor, para resaltar su número en el margen.
-                let current = egui::TextEdit::load_state(ui.ctx(), id)
-                    .and_then(|state| state.cursor.char_range())
-                    .map(|range| {
-                        let at = range.primary.index.0.min(self.source.chars().count());
-                        self.source.chars().take(at).filter(|c| *c == '\n').count() + 1
-                    });
-                frame.show(ui, |ui| {
-                    egui::ScrollArea::both()
-                        .id_salt("code")
-                        .max_height(editor_height - 20.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = 12.0;
-                                let job = editor::gutter_job(
-                                    &self.source,
-                                    font.clone(),
-                                    &self.diagnostics,
-                                    current,
-                                );
-                                ui.add(egui::Label::new(job).selectable(false));
-                                let edit = egui::TextEdit::multiline(&mut self.source)
-                                    .id(id)
-                                    .code_editor()
-                                    .frame(egui::Frame::new())
-                                    .desired_width(f32::INFINITY)
-                                    .desired_rows(30)
-                                    .layouter(&mut layouter);
-                                if ui.add(edit).changed() {
-                                    self.edited_at = now;
-                                }
-                            });
-                        });
-                });
-
-                ui.add_space(6.0);
-                if self.diagnostics.is_empty() {
-                    let (text, color) = if self.source == self.compiled {
-                        ("Sin errores", OK)
-                    } else {
-                        ("Compilando…", DIM)
-                    };
-                    ui.horizontal(|ui| {
-                        let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 4.0, color);
-                        ui.label(RichText::new(text).color(color));
-                    });
-                } else {
-                    let n = self.diagnostics.len();
-                    ui.label(
-                        RichText::new(format!("{n} error{}", if n == 1 { "" } else { "es" }))
-                            .color(ACCENT)
-                            .strong(),
-                    );
-                    egui::ScrollArea::vertical()
-                        .id_salt("diags")
-                        .max_height(42.0 * 4.0)
-                        .show(ui, |ui| {
-                            for d in &self.diagnostics {
-                                ui.horizontal_wrapped(|ui| {
-                                    // Un error dentro de una paleta lleva su
-                                    // nombre: si no, parecería estar aquí.
-                                    let place = match &d.file {
-                                        Some(file) => {
-                                            format!("{file}:{}:{}", d.pos.line, d.pos.col)
-                                        }
-                                        None => format!("{}:{}", d.pos.line, d.pos.col),
-                                    };
-                                    ui.label(
-                                        RichText::new(place)
-                                            .monospace()
-                                            .color(if d.file.is_some() { ACCENT } else { DIM }),
-                                    );
-                                    ui.label(&d.message);
-                                });
-                                if let Some(help) = &d.help {
-                                    ui.label(RichText::new(format!("ayuda: {help}")).color(DIM));
-                                }
-                            }
-                        });
-                }
-            });
-    }
-
-    /// Vista previa, línea de tiempo de secciones y medidores.
-    fn stage(&mut self, ui: &mut egui::Ui) {
-        let width = ui.available_width();
-        let height = (width * 9.0 / 16.0)
-            .min(ui.available_height() - 260.0)
-            .max(120.0);
-        let size = vec2(height * 16.0 / 9.0, height);
-
-        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let image_rect = egui::Rect::from_center_size(rect.center(), size);
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 6.0, Color32::BLACK);
-        match &self.preview {
-            Some(tex) => {
-                painter.image(
-                    tex.id(),
-                    image_rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            }
-            None => {
-                let text = if self.program.is_none() {
-                    "Corrige los errores para ver la pieza"
-                } else {
-                    "Preparando la vista previa…"
-                };
-                painter.text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    text,
-                    FontId::proportional(16.0),
-                    DIM,
-                );
-            }
-        }
-        if let (Some(state), Some(program)) = (&self.state, &self.program)
-            && let Some(section) = program.sections.get(state.section)
-        {
-            let pos = image_rect.left_bottom() + vec2(16.0, -16.0);
-            painter.text(
-                pos,
-                Align2::LEFT_BOTTOM,
-                section.name.to_uppercase(),
-                FontId::new(22.0, theme::bold()),
-                Color32::WHITE,
-            );
-        }
-
-        ui.add_space(10.0);
-        self.timeline(ui);
-        ui.add_space(10.0);
-        self.meters(ui);
-        ui.add_space(12.0);
-        self.tracks(ui);
-    }
-
-    fn timeline(&mut self, ui: &mut egui::Ui) {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click_and_drag());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, Color32::from_rgb(24, 21, 22));
-        let Some(program) = &self.program else { return };
-        let duration = self
-            .player
-            .as_ref()
-            .map_or(program.duration_seconds(), Player::duration)
-            .max(0.001);
-        let spc = program.seconds_per_cycle();
-        let x = |t: f64| rect.left() + (t / duration) as f32 * rect.width();
-
-        for (i, s) in program.sections.iter().enumerate() {
-            let r = egui::Rect::from_x_y_ranges(
-                x(s.start as f64 * spc) + 1.0..=x((s.start + s.length) as f64 * spc) - 1.0,
-                rect.y_range(),
-            );
-            let active = self.state.as_ref().is_some_and(|st| st.section == i);
-            let base = section_color(s.kind);
-            let alpha = (0.35 + 0.55 * s.energy) * if active { 1.0 } else { 0.6 };
-            painter.rect_filled(r, 3.0, base.gamma_multiply(alpha));
-            let bar = egui::Rect::from_min_max(
-                egui::pos2(r.left(), r.bottom() - 4.0 - 14.0 * s.energy),
-                egui::pos2(r.left() + 3.0, r.bottom() - 4.0),
-            );
-            painter.rect_filled(bar, 1.0, Color32::WHITE.gamma_multiply(0.7));
-            if r.width() > 40.0 {
-                painter.text(
-                    r.left_top() + vec2(8.0, 6.0),
-                    Align2::LEFT_TOP,
-                    &s.name,
-                    FontId::new(13.0, theme::bold()),
-                    Color32::WHITE,
-                );
-                painter.text(
-                    r.left_bottom() + vec2(8.0, -6.0),
-                    Align2::LEFT_BOTTOM,
-                    format!("{} ciclos", s.length),
-                    FontId::proportional(11.0),
-                    Color32::WHITE.gamma_multiply(0.7),
-                );
-            }
-        }
-        let head = x(self.time());
-        painter.line_segment(
-            [
-                egui::pos2(head, rect.top()),
-                egui::pos2(head, rect.bottom()),
-            ],
-            Stroke::new(2.0, Color32::WHITE),
-        );
-
-        if let (Some(pos), Some(player)) = (response.interact_pointer_pos(), &self.player) {
-            player.seek(((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64 * duration);
-        }
-        response.on_hover_text("Haz clic para saltar a ese momento");
-    }
-
-    fn meters(&self, ui: &mut egui::Ui) {
-        let (Some(state), Some(program)) = (&self.state, &self.program) else {
-            return;
-        };
-        let cycle = (state.cycle.floor() as i64 + 1).min(program.length());
-        let beat = (state.cycle.fract() * program.beats as f64) as u32 + 1;
-        ui.label(
-            RichText::new(format!(
-                "ciclo {cycle}/{}   beat {beat}/{}   energía {:.2}   {} bpm",
-                program.length(),
-                program.beats,
-                state.energy,
-                program.bpm
-            ))
-            .monospace()
-            .color(DIM),
-        );
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            for (label, role, value) in [
-                ("KICK", Role::Kick, state.kick),
-                ("SNARE", Role::Snare, state.snare),
-                ("HAT", Role::Hat, state.hat),
-                ("NOTAS", Role::Melodic, state.melodic),
-            ] {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(label).small().color(DIM));
-                    let (rect, _) = ui.allocate_exact_size(vec2(110.0, 8.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(rect, 2.0, Color32::from_rgb(30, 27, 28));
-                    let mut fill = rect;
-                    fill.set_width(rect.width() * value.clamp(0.0, 1.0));
-                    ui.painter()
-                        .rect_filled(fill, 2.0, theme::color(role_color(role)));
+            if !shot.pointer_sent {
+                shot.pointer_sent = true;
+                raw_input.events.push(match shot.pointer {
+                    Some(at) => egui::Event::PointerMoved(at),
+                    None => egui::Event::PointerGone,
                 });
             }
-        });
-    }
-
-    /// Qué pistas tiene la pieza, cómo suenan y en qué secciones entran.
-    fn tracks(&self, ui: &mut egui::Ui) {
-        let Some(program) = &self.program else { return };
-        ui.label(RichText::new("PISTAS").small().color(DIM));
-        egui::ScrollArea::vertical()
-            .id_salt("tracks")
-            .show(ui, |ui| {
-                egui::Grid::new("tracks")
-                    .num_columns(4)
-                    .spacing(vec2(18.0, 6.0))
-                    .show(ui, |ui| {
-                        for (i, track) in program.tracks.iter().enumerate() {
-                            let role = cicada_visual::timeline::Role::of(track);
-                            let sections: Vec<&str> = program
-                                .sections
-                                .iter()
-                                .filter(|s| s.layers.iter().any(|l| l.track == i))
-                                .map(|s| s.name.as_str())
-                                .collect();
-                            // Una paleta importada trae sonidos que esta pieza
-                            // no toca: se ven, pero apagados.
-                            let unused = sections.is_empty();
-                            ui.horizontal(|ui| {
-                                let (chip, _) =
-                                    ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-                                ui.painter()
-                                    .rect_filled(chip, 2.0, theme::color(role_color(role)));
-                                let name = RichText::new(&track.name).family(theme::bold());
-                                ui.label(if unused {
-                                    name.color(theme::GUTTER)
-                                } else {
-                                    name
-                                });
-                            });
-                            ui.label(RichText::new(track.sound.describe()).monospace().color(DIM));
-                            ui.label(
-                                RichText::new(track.fx.describe())
-                                    .monospace()
-                                    .color(theme::GUTTER),
-                            );
-                            ui.label(RichText::new(sections.join(" · ")).color(DIM));
-                            ui.end_row();
-                        }
-                    });
-            });
-    }
-
-    fn dialogs(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = &self.dialog else { return };
-        let mut choice = None;
-        egui::Modal::new(egui::Id::new("dialog")).show(ctx, |ui| {
-            ui.set_width(380.0);
-            match dialog {
-                Dialog::Unsaved(_) => {
-                    ui.heading("Hay cambios sin guardar");
-                    ui.label(format!("¿Guardar los cambios de {}?", self.name()));
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Guardar").clicked() {
-                            choice = Some(1);
-                        }
-                        if ui.button("Descartar").clicked() {
-                            choice = Some(2);
-                        }
-                        if ui.button("Cancelar").clicked() {
-                            choice = Some(0);
-                        }
-                    });
-                }
-                Dialog::NoFfmpeg => {
-                    ui.heading("Falta FFmpeg");
-                    ui.label("CICADA usa FFmpeg para codificar el vídeo. Se puede instalar con winget; al terminar, vuelve a pulsar «Exportar vídeo…».");
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Instalar FFmpeg").clicked() {
-                            choice = Some(3);
-                        }
-                        if ui.button("Cerrar").clicked() {
-                            choice = Some(0);
-                        }
-                    });
-                }
-            }
-        });
-
-        let Some(choice) = choice else { return };
-        let Some(dialog) = self.dialog.take() else {
-            return;
-        };
-        match (dialog, choice) {
-            (Dialog::Unsaved(action), 1) => {
-                if self.save() {
-                    self.run(action);
-                }
-            }
-            (Dialog::Unsaved(action), 2) => {
-                self.saved = self.source.clone();
-                self.run(action);
-            }
-            (Dialog::NoFfmpeg, 3) => match jobs::install_ffmpeg() {
-                Ok(()) => self.info("Instalando FFmpeg en una consola aparte…"),
-                Err(e) => self.error(format!("No se pudo lanzar winget: {e}")),
-            },
-            _ => {}
         }
     }
-}
 
-fn section_color(kind: SectionKind) -> Color32 {
-    match kind {
-        SectionKind::Drop => Color32::from_rgb(230, 40, 32),
-        SectionKind::Build => Color32::from_rgb(220, 110, 50),
-        SectionKind::Break => Color32::from_rgb(70, 110, 200),
-        SectionKind::Intro | SectionKind::Outro => Color32::from_rgb(140, 30, 28),
-        SectionKind::Main | SectionKind::Custom => Color32::from_rgb(110, 100, 104),
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.keep_session(None);
+        if let Some(path) = &self.path {
+            storage.set_string(LAST_FILE, path.display().to_string());
+        }
+        let tabs: Vec<String> = self
+            .docs()
+            .iter()
+            .filter_map(|d| d.path.as_ref())
+            .map(|p| p.display().to_string())
+            .collect();
+        storage.set_string(TABS, tabs.join("\n"));
+        let seen: Vec<String> = (0..self.seen.len())
+            .filter(|&i| self.seen[i])
+            .map(|i| i.to_string())
+            .collect();
+        storage.set_string(SEEN, seen.join(","));
+        storage.set_string(THEME, self.theme().name.to_string());
+        storage.set_string(SPLIT, self.split.to_string());
+        storage.set_string(EDITOR_SIZE, self.editor_size.to_string());
     }
 }
 

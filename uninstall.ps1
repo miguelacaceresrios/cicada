@@ -1,27 +1,20 @@
 ﻿<#
 .SYNOPSIS
-    Desinstala CICADA del usuario actual. Tus piezas de Documentos\CICADA no se tocan.
+    Desinstala CICADA. Tus piezas de Documentos\CICADA no se tocan.
+
+.DESCRIPTION
+    Lo mismo que Configuración > Aplicaciones > CICADA > Desinstalar: lanza
+    el desinstalador que dejó el instalador.
 #>
 
 $ErrorActionPreference = 'Stop'
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\CICADA'
+$uninstaller = Get-ChildItem $dest -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
 
-if (Get-Process cicada-studio -ErrorAction SilentlyContinue) {
-    throw 'Cierra CICADA Studio antes de desinstalar.'
+if (-not $uninstaller) {
+    Write-Host ''
+    Write-Host '  CICADA no está instalado en esta cuenta.' -ForegroundColor Yellow
+    Write-Host ''
+    exit 0
 }
-
-foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
-    Remove-Item (Join-Path $dir 'CICADA Studio.lnk') -ErrorAction SilentlyContinue
-}
-
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if ($userPath) {
-    $kept = ($userPath -split ';') | Where-Object { $_ -and $_ -ne $dest }
-    [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
-}
-
-Remove-Item 'HKCU:\Software\Classes\.cicada' -Recurse -ErrorAction SilentlyContinue
-Remove-Item 'HKCU:\Software\Classes\CICADA.Track' -Recurse -ErrorAction SilentlyContinue
-Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
-
-Write-Host 'CICADA desinstalado. Tus piezas siguen en Documentos\CICADA.' -ForegroundColor Green
+Start-Process $uninstaller.FullName -Wait

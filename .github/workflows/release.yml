@@ -1,7 +1,9 @@
 name: Release
 
-# Publica un zip con CICADA Studio y la CLI ya compilados, para quien no
-# tenga Rust. Se dispara al etiquetar una versión: `git tag v0.2.0 && git push --tags`.
+# Publica el instalador de Windows al etiquetar una versión:
+#   git tag v0.3.0 && git push --tags
+# Studio mira esta página para avisar de que hay una versión nueva, así que la
+# etiqueta debe coincidir con la versión de Cargo.toml.
 on:
   push:
     tags: ["v*"]
@@ -21,32 +23,48 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Compilar
-        run: cargo build --release -p cicada-studio -p cicada-cli
-
-      - name: Preparar el paquete
+      - name: La etiqueta coincide con Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
-          mkdir -p dist/CICADA
-          cp target/release/cicada-studio.exe target/release/cicada.exe dist/CICADA/
-          cp crates/cicada-studio/assets/icon.ico dist/CICADA/cicada.ico
-          cp LICENSE readme.md uninstall.ps1 dist/CICADA/
-          cp -r examples dist/CICADA/examples
-          cp install.ps1 dist/CICADA/install.ps1
-          cp install.cmd dist/CICADA/install.cmd
-          cd dist && 7z a -tzip ../cicada-windows-x64.zip CICADA
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "${GITHUB_REF_NAME}" ]; then
+            echo "La etiqueta es ${GITHUB_REF_NAME} pero Cargo.toml dice $version" >&2
+            exit 1
+          fi
+
+      - name: Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Compilar y generar el instalador
+        shell: pwsh
+        run: ./installer/build.ps1
+
+      # Una copia con nombre fijo, para que el botón de la web
+      # (releases/latest/download/cicada-setup.exe) valga siempre. Studio
+      # busca la que lleva versión, así que no la confunde.
+      - name: Copia con nombre fijo
+        shell: pwsh
+        run: Copy-Item (Get-Item dist/cicada-setup-*.exe).FullName dist/cicada-setup.exe
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: cicada-windows-x64.zip
+          files: |
+            dist/cicada-setup-*.exe
+            dist/cicada-setup.exe
           body: |
             ## CICADA para Windows
 
-            1. Descarga y descomprime `cicada-windows-x64.zip`.
-            2. Doble clic en `install.cmd`.
+            Descarga `cicada-setup-…exe` y ábrelo: es un instalador normal,
+            sin permisos de administrador. Crea el acceso directo
+            **CICADA Studio**, abre los archivos `.cicada` con doble clic y,
+            si quieres, añade la CLI `cicada` a la terminal.
 
-            Crea el acceso directo **CICADA Studio** en el Escritorio, añade la
-            CLI `cicada` al PATH y copia los ejemplos a `Documentos\CICADA`.
-            No hace falta Rust ni permisos de administrador.
+            Si ya tienes CICADA, Studio te avisará de esta versión y se
+            actualiza con un clic.
 
-            Para exportar vídeo hace falta FFmpeg; Studio ofrece instalarlo.
+            Se desinstala desde **Configuración → Aplicaciones**. Tus piezas de
+            `Documentos\CICADA` no se tocan.
+
+            Windows puede avisar de que el instalador no está firmado: pulsa
+            «Más información» y «Ejecutar de todas formas».

@@ -90,25 +90,78 @@ impl Svf {
     }
 }
 
-/// Filtro de una pista: paso bajo y paso alto opcionales, en estéreo.
-#[derive(Clone, Copy, Default)]
-pub struct TrackFilter {
-    low: [Svf; CHANNELS],
-    high: [Svf; CHANNELS],
+/// El factor Q de un filtro para una resonancia de 0 a 1: de plano a un pico
+/// que silba.
+pub fn q_of(res: f32) -> f32 {
+    0.707 + res.clamp(0.0, 1.0).powf(1.5) * 11.0
 }
 
-impl TrackFilter {
-    pub fn run(&mut self, frame: Frame, lpf: Option<SvfCoeffs>, hpf: Option<SvfCoeffs>) -> Frame {
-        let mut out = frame;
-        for (ch, sample) in out.iter_mut().enumerate() {
-            if let Some(c) = lpf {
-                *sample = self.low[ch].low(*sample, c);
-            }
-            if let Some(c) = hpf {
-                *sample = self.high[ch].high(*sample, c);
-            }
+/// Rompe el sonido: repite cada muestra varias veces (menos resolución) y
+/// redondea a menos bits. `amount` de 0 a 1: con 1 quedan 4 bits y una
+/// muestra de cada dieciséis.
+#[derive(Clone, Copy, Default)]
+pub struct Crusher {
+    held: Frame,
+    count: u32,
+}
+
+impl Crusher {
+    pub fn run(&mut self, frame: Frame, amount: f32) -> Frame {
+        let hold = 1 + (amount * amount * 15.0) as u32;
+        if self.count == 0 {
+            self.held = frame;
         }
-        out
+        self.count += 1;
+        if self.count >= hold {
+            self.count = 0;
+        }
+        let steps = 2f32.powf(15.0 - 12.0 * amount);
+        self.held.map(|s| (s * steps).round() / steps)
+    }
+}
+
+/// El bombeo: baja a cero en unos milisegundos con cada golpe del kick y
+/// vuelve antes del siguiente tiempo. Lo comparten todas las pistas con
+/// `pump`, así que respiran juntas.
+pub struct Duck {
+    level: f32,
+    /// Muestras que quedan agachándose.
+    hold: u32,
+    attack: f32,
+    release: f32,
+    hold_len: u32,
+}
+
+impl Duck {
+    /// `beat`: lo que dura un tiempo, en segundos.
+    pub fn new(beat: f32, sr: f32) -> Duck {
+        Duck {
+            level: 0.0,
+            hold: 0,
+            attack: 1.0 - (-1.0 / (0.002 * sr)).exp(),
+            release: 1.0 - (-1.0 / (0.22 * beat * sr)).exp(),
+            hold_len: (0.01 * sr) as u32,
+        }
+    }
+
+    /// Pega el kick.
+    pub fn hit(&mut self) {
+        self.hold = self.hold_len;
+    }
+
+    /// Cuánto agacharse en esta muestra, de 0 a 1.
+    pub fn next(&mut self) -> f32 {
+        let (target, coeff) = if self.hold > 0 {
+            self.hold -= 1;
+            (1.0, self.attack)
+        } else {
+            (0.0, self.release)
+        };
+        self.level += coeff * (target - self.level);
+        if self.level < DENORMAL {
+            self.level = 0.0;
+        }
+        self.level
     }
 }
 
@@ -161,21 +214,29 @@ pub struct Reverb {
     allpass: [[Allpass; 4]; CHANNELS],
 }
 
+/// El tamaño de sala por defecto: el que tenía la reverb antes de poder
+/// elegirlo.
+pub const DEFAULT_ROOM: f32 = 0.57;
+
 const COMB_LEN: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
 const ALLPASS_LEN: [usize; 4] = [556, 441, 341, 225];
 const STEREO_SPREAD: usize = 23;
-const ROOM: f32 = 0.86;
-const DAMP: f32 = 0.34;
-
 impl Reverb {
-    pub fn new(sr: f32) -> Reverb {
+    /// `size` de 0 (un cuarto pequeño y seco) a 1 (una nave que no se apaga).
+    /// Cambia a la vez la longitud de los peines, cuánto realimentan y
+    /// cuántos agudos pierden: una sala grande es más larga y más oscura.
+    pub fn with_size(sr: f32, size: f32) -> Reverb {
+        let size = size.clamp(0.0, 1.0);
+        let room = 0.7 + 0.28 * size;
+        let damp = 0.45 - 0.2 * size;
+        let length = 0.55 + 0.8 * size;
         // Los tamaños originales son para 44,1 kHz: se escalan al resto.
-        let scale = |n: usize| ((n as f32 * sr / 44_100.0) as usize).max(1);
+        let scale = |n: usize, k: f32| ((n as f32 * k * sr / 44_100.0) as usize).max(1);
         let build = |ch: usize| {
             let offset = ch * STEREO_SPREAD;
             (
-                std::array::from_fn(|i| Comb::new(scale(COMB_LEN[i] + offset))),
-                std::array::from_fn(|i| Allpass::new(scale(ALLPASS_LEN[i] + offset))),
+                std::array::from_fn(|i| Comb::new(scale(COMB_LEN[i] + offset, length), room, damp)),
+                std::array::from_fn(|i| Allpass::new(scale(ALLPASS_LEN[i] + offset, 1.0))),
             )
         };
         let (c0, a0) = build(0);
@@ -202,21 +263,25 @@ struct Comb {
     buffer: Vec<f32>,
     index: usize,
     store: f32,
+    room: f32,
+    damp: f32,
 }
 
 impl Comb {
-    fn new(len: usize) -> Comb {
+    fn new(len: usize, room: f32, damp: f32) -> Comb {
         Comb {
             buffer: vec![0.0; len],
             index: 0,
             store: 0.0,
+            room,
+            damp,
         }
     }
 
     fn run(&mut self, x: f32) -> f32 {
         let out = self.buffer[self.index];
-        self.store = flush(out * (1.0 - DAMP) + self.store * DAMP);
-        self.buffer[self.index] = flush(x + self.store * ROOM);
+        self.store = flush(out * (1.0 - self.damp) + self.store * self.damp);
+        self.buffer[self.index] = flush(x + self.store * self.room);
         self.index = wrap(self.index, self.buffer.len());
         out
     }
@@ -240,6 +305,144 @@ impl Allpass {
         self.buffer[self.index] = flush(x + buf * 0.5);
         self.index = wrap(self.index, self.buffer.len());
         buf - x
+    }
+}
+
+/// Plegado de onda: cuando la señal pasa del techo, en vez de recortarse se
+/// dobla hacia dentro. Suena más metálico y más vivo que saturar.
+pub fn fold(frame: Frame, amount: f32) -> Frame {
+    let gain = 1.0 + amount * 7.0;
+    let level = 1.0 / (1.0 + amount);
+    frame.map(|x| (x * gain * PI / 2.0).sin() * level)
+}
+
+/// Anchura estéreo en medio y lados: 0 deja la pista en mono, 1 como está y
+/// 2 abre los lados al doble.
+pub fn width(frame: Frame, amount: f32) -> Frame {
+    let mid = (frame[0] + frame[1]) * 0.5;
+    let side = (frame[0] - frame[1]) * 0.5 * amount;
+    [mid + side, mid - side]
+}
+
+/// Una línea de retardo corta que se lee con interpolación: la base del
+/// chorus.
+struct ModDelay {
+    buffer: Vec<f32>,
+    index: usize,
+}
+
+impl ModDelay {
+    fn new(len: usize) -> ModDelay {
+        ModDelay {
+            buffer: vec![0.0; len.max(4)],
+            index: 0,
+        }
+    }
+
+    /// Escribe `x` y devuelve lo que había `delay` muestras atrás.
+    fn run(&mut self, x: f32, delay: f32) -> f32 {
+        let len = self.buffer.len();
+        self.buffer[self.index] = flush(x);
+        let back = delay.clamp(1.0, (len - 2) as f32);
+        let pos = self.index as f32 - back + len as f32;
+        let i = pos as usize;
+        let frac = pos - i as f32;
+        let a = self.buffer[i % len];
+        let b = self.buffer[(i + 1) % len];
+        self.index = wrap(self.index, len);
+        a + (b - a) * frac
+    }
+}
+
+/// Chorus: la pista más una copia que se adelanta y se atrasa unos
+/// milisegundos, distinta en cada lado. Ensancha y engorda sin ecos.
+pub struct Chorus {
+    lines: [ModDelay; CHANNELS],
+    phase: f32,
+    step: f32,
+    sr: f32,
+}
+
+impl Chorus {
+    pub fn new(sr: f32) -> Chorus {
+        let len = (0.04 * sr) as usize;
+        Chorus {
+            lines: [ModDelay::new(len), ModDelay::new(len)],
+            phase: 0.0,
+            step: 0.7 / sr,
+            sr,
+        }
+    }
+
+    pub fn run(&mut self, frame: Frame, amount: f32) -> Frame {
+        self.phase = (self.phase + self.step).fract();
+        std::array::from_fn(|ch| {
+            let lfo = (TAU * (self.phase + ch as f32 * 0.25)).sin();
+            let delay = (0.012 + 0.004 * lfo) * self.sr;
+            let wet = self.lines[ch].run(frame[ch], delay);
+            frame[ch] * (1.0 - amount * 0.5) + wet * amount * 0.7
+        })
+    }
+}
+
+/// Phaser: cuatro paso-todo que se mueven despacio y se suman a la señal.
+/// Abre huecos que suben y bajan, el «chuuu» de los 90.
+pub struct Phaser {
+    stages: [[f32; 4]; CHANNELS],
+    feedback: Frame,
+    phase: f32,
+    step: f32,
+    sr: f32,
+}
+
+impl Phaser {
+    pub fn new(sr: f32) -> Phaser {
+        Phaser {
+            stages: [[0.0; 4]; CHANNELS],
+            feedback: [0.0; CHANNELS],
+            phase: 0.0,
+            step: 0.25 / sr,
+            sr,
+        }
+    }
+
+    pub fn run(&mut self, frame: Frame, amount: f32) -> Frame {
+        self.phase = (self.phase + self.step).fract();
+        std::array::from_fn(|ch| {
+            let lfo = 0.5 + 0.5 * (TAU * (self.phase + ch as f32 * 0.1)).sin();
+            // De 250 a 2.500 Hz, en escala de octavas.
+            let hz = 250.0 * 10f32.powf(lfo);
+            let t = (PI * hz / self.sr).tan();
+            let a = (t - 1.0) / (t + 1.0);
+            let mut x = frame[ch] + self.feedback[ch] * 0.55;
+            for z in &mut self.stages[ch] {
+                let y = a * x + *z;
+                *z = flush(x - a * y);
+                x = y;
+            }
+            self.feedback[ch] = flush(x);
+            frame[ch] * (1.0 - amount * 0.5) + x * amount * 0.5
+        })
+    }
+}
+
+/// Puerta en semicorcheas sincronizada con la pieza: la mitad de cada
+/// semicorchea suena y la otra baja. `amount` dice cuánto baja.
+#[derive(Clone, Copy, Default)]
+pub struct Chop {
+    gain: f32,
+}
+
+impl Chop {
+    /// `pos` es la muestra de la pieza; `sixteenth`, lo que dura una
+    /// semicorchea en muestras.
+    pub fn run(&mut self, frame: Frame, amount: f32, pos: u64, sixteenth: f32, sr: f32) -> Frame {
+        let phase = (pos as f32 / sixteenth).fract();
+        let target = if phase < 0.5 { 1.0 } else { 1.0 - amount };
+        // Dos milisegundos de transición: sin ellos, cada corte chasquea.
+        let k = 1.0 - (-1.0 / (0.002 * sr)).exp();
+        self.gain += (target - self.gain) * k;
+        frame.map(|x| x * self.gain)
     }
 }
 

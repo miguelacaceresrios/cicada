@@ -1,0 +1,49 @@
+# Hardstyle: kick largo y afinado, un supersaw enorme en una sala grande y un
+# hoover que cae en picado. Más lento que el gabber; aquí manda la melodía.
+title "Catedral"
+artist "CICADA"
+
+bpm 150
+seed 11
+
+kick   = kick hardstyle tune 52
+clap   = snare clap gain 0.7 reverb 0.35 sala 0.6
+hat    = hat gain 0.4 hpf 8000
+lead   = synth saw voices 9 detune 0.45 attack 0.01 release 0.45 gain 0.2 hpf 300 width 1.6 reverb 0.45 sala 0.9 delay 0.2 tiempo 0.75 feedback 0.45
+hoover = synth hoover gain 0.18 lpf 3000 reverb 0.3
+bajo   = synth saw decay 0.12 gain 0.45 lpf 700 pump 0.8
+
+intro 8:
+  energy 0.3
+  lead  C4 ~ ~ ~ G4 ~ ~ ~
+  hat   ..x...x...x...x.
+
+build 8:
+  energy 0.65
+  kick  x...x...x...x...
+  clap  ....x.......x...
+  hat   ..x...x...x...x.
+  lead  C5 D#5 G5 D#5 C5 D#5 [G5 A#5] G5
+
+drop 16:
+  energy 1
+  ver kick texto "CATEDRAL" blanco
+  kick   X...x...X...x...
+  clap   ....x.......x...
+  hat    x.x.x.x.x.x.x.x.
+  bajo   ~ C2 C2 ~ ~ C2 C2 ~
+  lead   C5 D#5 G5 D#5 G#5 G5 D#5 D5
+  hoover C3 ~ ~ ~ ~ ~ G2 ~
+
+break 8:
+  energy 0.25
+  lead  C5 ~ ~ ~ D#5 ~ D5 ~
+
+drop2 16:
+  energy 1
+  kick   X...x...X...x...
+  clap   ....x.......x...
+  hat    x.x.x.x.x.x.x.x.
+  bajo   ~ C2 C2 ~ ~ G#1 G#1 ~
+  lead   C6 D#5 G5 D#5 G#5 G5 [D#5 F5] D5
+  hoover C3 ~ ~ ~ G#2 ~ G2 ~

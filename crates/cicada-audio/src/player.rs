@@ -22,6 +22,9 @@ struct State {
     /// Volumen de escucha, de 0 a 1. Solo afecta a lo que sale por los
     /// altavoces: lo que se exporta no pasa por aquí.
     volume: f32,
+    /// Un tramo que se repite, en muestras sueltas: al llegar al final se
+    /// vuelve al principio sin perder ni una.
+    looping: Option<(usize, usize)>,
 }
 
 pub struct Player {
@@ -49,6 +52,7 @@ impl Player {
             pos: 0,
             playing: false,
             volume: 0.7,
+            looping: None,
         }));
 
         let stream = match format {
@@ -119,6 +123,13 @@ impl Player {
         self.with(|s| s.volume = volume.clamp(0.0, 1.0));
     }
 
+    /// Repite el tramo `[desde, hasta)`, en segundos; `None` deja de repetir.
+    pub fn set_loop(&self, range: Option<(f64, f64)>) {
+        let sr = self.sample_rate as f64;
+        let at = |s: f64| (s.max(0.0) * sr) as usize * CHANNELS;
+        self.with(|s| s.looping = range.map(|(a, b)| (at(a), at(b))).filter(|(a, b)| b > a));
+    }
+
     pub fn seek(&self, seconds: f64) {
         let sr = self.sample_rate as f64;
         self.with(|s| {
@@ -163,6 +174,12 @@ fn build<T: SizedSample + FromSample<f32>>(
                 // recorrido útil se apelotona al principio.
                 let volume = s.volume * s.volume * s.volume;
                 for frame in data.chunks_mut(channels) {
+                    if let Some((start, end)) = s.looping
+                        && s.pos >= end
+                        && start < s.buffer.len()
+                    {
+                        s.pos = start;
+                    }
                     let stereo = if s.playing && s.pos + CHANNELS <= s.buffer.len() {
                         s.pos += CHANNELS;
                         [

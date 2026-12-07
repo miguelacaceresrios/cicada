@@ -1,6 +1,7 @@
 //! Capa de texto sobre cada frame: el código con los pasos que suenan
-//! iluminados, el HUD con sección, ciclo y beat, y una cabecera de título.
-//! Se compone en CPU sobre el frame que devuelve la GPU.
+//! iluminados, el HUD con sección, ciclo y beat, una cabecera de título y
+//! las palabras de `texto`. Se compone en CPU sobre el frame que devuelve la
+//! GPU.
 
 use std::collections::HashMap;
 
@@ -10,19 +11,22 @@ use fontdue::{Font, FontSettings, Metrics};
 use crate::palette::{ACCENT, BOLD, DIM, INK, REGULAR, Rgb, TEXT, role_color, syntax_colors};
 use crate::timeline::FrameState;
 
+/// Tamaño de las palabras de `texto` a 1080p.
+const WORD_SIZE: f32 = 150.0;
+
 struct Glyph {
     metrics: Metrics,
     bitmap: Vec<u8>,
 }
 
-struct Face {
+pub(crate) struct Face {
     font: Font,
     size: f32,
     cache: HashMap<char, Glyph>,
 }
 
 impl Face {
-    fn new(bytes: &[u8], size: f32) -> Face {
+    pub(crate) fn new(bytes: &[u8], size: f32) -> Face {
         let font =
             Font::from_bytes(bytes, FontSettings::default()).expect("fuente incluida válida");
         Face {
@@ -49,10 +53,10 @@ impl Face {
 }
 
 /// Un frame RGBA en memoria sobre el que se pinta.
-struct Canvas<'a> {
-    px: &'a mut [u8],
-    width: i32,
-    height: i32,
+pub(crate) struct Canvas<'a> {
+    pub(crate) px: &'a mut [u8],
+    pub(crate) width: i32,
+    pub(crate) height: i32,
 }
 
 impl Canvas<'_> {
@@ -103,7 +107,15 @@ impl Canvas<'_> {
     }
 
     /// Dibuja texto con la línea base en `y`. Devuelve la x final.
-    fn text(&mut self, face: &mut Face, text: &str, x: f32, y: f32, c: Rgb, a: f32) -> f32 {
+    pub(crate) fn text(
+        &mut self,
+        face: &mut Face,
+        text: &str,
+        x: f32,
+        y: f32,
+        c: Rgb,
+        a: f32,
+    ) -> f32 {
         let mut pen = x;
         for ch in text.chars() {
             pen = self.glyph(face, ch, pen, y, c, a);
@@ -146,6 +158,10 @@ impl Canvas<'_> {
 }
 
 pub struct Overlay {
+    /// Si se ven el código, el HUD y el título. Las palabras de `texto` se
+    /// ven siempre: son parte de las visuales.
+    show_code: bool,
+    word: Face,
     code: Face,
     code_bold: Face,
     hud: Face,
@@ -171,7 +187,13 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    pub fn new(program: &Program, source: &str, name: &str, width: u32, height: u32) -> Overlay {
+    pub fn new(
+        program: &Program,
+        source: &str,
+        name: &str,
+        (width, height): (u32, u32),
+        show_code: bool,
+    ) -> Overlay {
         let s = height as f32 / 1080.0;
         let lines: Vec<Vec<char>> = source
             .lines()
@@ -209,6 +231,8 @@ impl Overlay {
         }
 
         Overlay {
+            show_code,
+            word: Face::new(BOLD, WORD_SIZE * s),
             code: Face::new(REGULAR, 21.0 * s),
             code_bold: Face::new(BOLD, 21.0 * s),
             hud: Face::new(REGULAR, 19.0 * s),
@@ -245,9 +269,28 @@ impl Overlay {
             width: self.width as i32,
             height: self.height as i32,
         };
-        self.draw_code(&mut canvas, state);
-        self.draw_hud(&mut canvas, state, duration);
-        self.draw_title(&mut canvas, state.time);
+        if self.show_code {
+            self.draw_code(&mut canvas, state);
+            self.draw_hud(&mut canvas, state, duration);
+            self.draw_title(&mut canvas, state.time);
+        }
+        self.draw_words(&mut canvas, state);
+    }
+
+    /// Las palabras de `texto`, grandes y en el centro. Suben un poco al
+    /// entrar y se apagan con el golpe que las lanzó.
+    fn draw_words(&mut self, canvas: &mut Canvas, state: &FrameState) {
+        let s = self.scale;
+        let line_h = WORD_SIZE * s;
+        let count = state.words.len() as f32;
+        // La línea base queda bajo el centro de las mayúsculas.
+        let first = self.height as f32 / 2.0 - line_h * (count - 1.0) / 2.0 + 0.36 * line_h;
+        for (i, word) in state.words.iter().enumerate() {
+            let x = (self.width as f32 - self.word.width(&word.text)) / 2.0;
+            let rise = (1.0 - word.pulse) * 24.0 * s;
+            let y = first + i as f32 * line_h + rise;
+            canvas.text(&mut self.word, &word.text, x, y, word.color, word.pulse);
+        }
     }
 
     fn draw_code(&mut self, canvas: &mut Canvas, state: &FrameState) {

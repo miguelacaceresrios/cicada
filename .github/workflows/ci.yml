@@ -50,6 +50,6 @@ jobs:
         shell: bash
         run: |
           cargo build --release -p cicada-cli
-          for f in examples/*.cicada; do
+          for f in examples/*.cicada examples/album/*.cicada docs/guias/*.cicada; do
             ./target/release/cicada check "$f"
           done

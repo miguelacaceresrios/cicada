@@ -1,3 +1,4 @@
+mod gallery;
 mod project;
 
 use std::io::Write;
@@ -56,13 +57,21 @@ enum Command {
         #[arg(long, default_value = "faster")]
         preset: String,
     },
+    /// Pinta todos los fondos y formas sobre la pieza, en una sola imagen
+    #[command(alias = "galeria")]
+    Gallery {
+        file: PathBuf,
+        /// Archivo de salida (por defecto, nombre-galeria.png)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+    },
     /// Exporta un frame del vídeo como PNG, para revisar el aspecto sin codificar
     Frame {
         file: PathBuf,
         /// Instante en segundos
         #[arg(long)]
         at: f64,
-        /// Archivo de salida (por defecto, nombre-<segundos>.png)
+        /// Archivo de salida (por defecto, el nombre y el instante: ritual-47s.png)
         #[arg(short, long)]
         out: Option<PathBuf>,
         #[command(flatten)]
@@ -124,6 +133,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         | Command::Play { file }
         | Command::Ir { file, .. }
         | Command::Video { file, .. }
+        | Command::Gallery { file, .. }
         | Command::Frame { file, .. } => match load(file)? {
             Some((source, program)) => (file.clone(), source, program),
             None => return Ok(ExitCode::FAILURE),
@@ -133,17 +143,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
     let base_dir = file.parent().unwrap_or(Path::new("."));
 
     match cli.command {
-        Command::Check { .. } => {
-            let problems = cicada_audio::check_samples(&program, base_dir);
-            if !problems.is_empty() {
-                let name = file.display().to_string();
-                for d in &problems {
-                    eprintln!("{}", d.render(&name, &source));
-                }
-                return Ok(ExitCode::FAILURE);
-            }
-            print_summary(file, &program);
-        }
+        Command::Check { .. } => print_summary(file, &program),
         Command::Render {
             out, sample_rate, ..
         } => {
@@ -237,6 +237,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 clock(duration(audio.len(), SAMPLE_RATE)),
                 started.elapsed().as_secs_f64()
             );
+        }
+        Command::Gallery { out, .. } => {
+            let out = out.unwrap_or_else(|| {
+                let name = file_name(file);
+                file.with_file_name(format!("{}-galeria.png", name.trim_end_matches(".cicada")))
+            });
+            let (rgba, width, height) = gallery::render(file, &source, &program)?;
+            write_png(&out, &rgba, width, height)?;
+            println!("✓ {}", out.display());
         }
         Command::Frame { at, out, look, .. } => {
             let audio = cicada_audio::render(&program, SAMPLE_RATE, base_dir)?;

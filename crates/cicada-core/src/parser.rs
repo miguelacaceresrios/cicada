@@ -11,34 +11,63 @@ use crate::ast::*;
 use crate::diag::{Diagnostic, Pos, Spanned};
 use crate::lexer::{Line, TokKind, Token, lex};
 use crate::note::parse_note;
+use crate::visual::is_visual_word;
+use crate::words;
 
 pub const SETTINGS: &[&str] = &["bpm", "seed", "beats", "length", "master"];
 /// Datos de la pieza: van entre comillas y acaban en la cabecera del vídeo.
 pub const META: &[&str] = &["title", "artist"];
 /// Trae los sonidos de otro archivo.
 pub const IMPORT: &str = "import";
+/// Dice cómo se ve una pista o una sección: `ver kick onda roja`.
+pub const VISUAL: &str = "ver";
+/// Agrupa líneas de `ver` sin repetir la palabra: `visual:`.
+pub const VISUAL_BLOCK: &str = "visual";
 /// Modificadores de voz: valen tanto en la declaración de un sonido como en
 /// una línea de patrón, donde afectan solo a esa línea.
 pub const VOICE_MODIFIERS: &[&str] = &["gain", "dist", "pan", "prob"];
 /// Modificadores de efectos: solo en la declaración de la pista, porque
 /// actúan sobre toda su cadena y no sobre un golpe suelto.
-pub const FX_MODIFIERS: &[&str] = &["lpf", "hpf", "delay", "reverb"];
+pub const FX_MODIFIERS: &[&str] = &[
+    "lpf", "hpf", "res", "delay", "tiempo", "feedback", "reverb", "sala", "crush", "pump", "fold",
+    "chorus", "phaser", "chop", "width",
+];
+/// La forma del sonido: cómo entra, cuánto dura y de qué está hecho. Solo en
+/// la declaración, como los efectos.
+pub const TONE_MODIFIERS: &[&str] = &[
+    "attack", "decay", "sustain", "release", "tune", "voices", "detune", "glide", "env",
+];
+/// Modificadores de sample: qué parte del archivo suena y a qué velocidad.
+/// Solo en la declaración de un `sample`.
+pub const SAMPLE_MODIFIERS: &[&str] = &["desde", "hasta", "trozos", "bpm", "velocidad", "ciclos"];
 
 pub fn is_modifier(name: &str) -> bool {
-    VOICE_MODIFIERS.contains(&name) || FX_MODIFIERS.contains(&name)
+    VOICE_MODIFIERS.contains(&name)
+        || FX_MODIFIERS.contains(&name)
+        || TONE_MODIFIERS.contains(&name)
+        || SAMPLE_MODIFIERS.contains(&name)
 }
 
-const PATTERN_HELP: &str = "golpes: x X ? .  ·  notas: C1 F#2 Bb0  ·  silencio: ~";
+/// Todos los modificadores, por grupos. Sale de las mismas listas que acepta
+/// el parser, así que no se queda atrás cuando se añade uno.
+fn modifiers_help() -> String {
+    [
+        ("sonido", VOICE_MODIFIERS),
+        ("forma", TONE_MODIFIERS),
+        ("efectos", FX_MODIFIERS),
+        ("sample", SAMPLE_MODIFIERS),
+    ]
+    .map(|(group, names)| format!("{group}: {}", names.join(", ")))
+    .join(" · ")
+}
+
+const PATTERN_HELP: &str = "golpes: x X ? .  ·  notas: C1 F#2 Bb0  ·  trozos: 0 1 2  ·  silencio: ~  ·  un ciclo cada uno: <0 1 2>";
+
+/// Lo más que se puede trocear un sample.
+pub const MAX_SLICES: u8 = 64;
 
 /// Sonidos que pueden ir tras el `=` de una declaración.
 pub const SOURCES: &[&str] = &["kick", "snare", "hat", "synth", "sample"];
-
-fn render_number(tok: &Token) -> String {
-    match &tok.kind {
-        TokKind::Number(n) => format!("{n}"),
-        _ => String::new(),
-    }
-}
 
 pub fn parse(src: &str) -> Result<File, Vec<Diagnostic>> {
     let (lines, diags) = lex(src);
@@ -90,6 +119,24 @@ impl Parser {
                 );
                 continue;
             }
+            if let [first, colon] = line.tokens.as_slice()
+                && first.kind == TokKind::Word(VISUAL_BLOCK.into())
+                && colon.kind == TokKind::Colon
+            {
+                let lines = self.visual_block();
+                items.extend(lines.into_iter().map(Item::Visual));
+                continue;
+            }
+            if let [first, target, colon] = line.tokens.as_slice()
+                && first.kind == TokKind::Word(VISUAL_BLOCK.into())
+                && colon.kind == TokKind::Colon
+            {
+                if let Some(target) = self.word(target, "se esperaba el nombre de una sección") {
+                    let lines = self.chain_block();
+                    items.push(Item::Chain(ChainDecl { target, lines }));
+                }
+                continue;
+            }
             if let Some(item) = self.item(&line) {
                 items.push(item);
             }
@@ -109,6 +156,9 @@ impl Parser {
             &toks[0],
             "se esperaba un ajuste, un sonido, una sección o una pista",
         )?;
+        if head.value == VISUAL {
+            return self.visual(&toks[0], &toks[1..]).map(Item::Visual);
+        }
         self.check_common_slips(line, &head)?;
         if SETTINGS.contains(&head.value.as_str()) {
             let value = self.single_number(line, &head)?;
@@ -155,19 +205,8 @@ impl Parser {
             return None;
         }
 
-        // `drop 8` sin los dos puntos.
-        let numeric = matches!(
-            line.tokens.get(1).map(|t| &t.kind),
-            Some(TokKind::Number(_))
-        );
-        if line.tokens.len() == 2 && numeric && !SETTINGS.contains(&name.as_str()) {
-            self.error_help(
-                line.tokens[1].pos.after(),
-                "falta `:` al final de la cabecera de sección",
-                format!("así: `{name} {}:`", render_number(&line.tokens[1])),
-            );
-            return None;
-        }
+        // `drop 8` sin los dos puntos se parece a tocar el trozo 8 de una
+        // pista `drop`: lo distingue el análisis, que sabe qué pistas hay.
 
         // `bass synth saw`, sin el `=`.
         if let Some(TokKind::Word(second)) = line.tokens.get(1).map(|t| &t.kind)
@@ -282,6 +321,7 @@ impl Parser {
         // El cuerpo se consume aunque la cabecera falle, para no arrastrar errores.
         let mut energy = None;
         let mut patterns = Vec::new();
+        let mut visuals = Vec::new();
         while self.next_is_indented() {
             let body = self.next_line().unwrap();
             let Some(head) = self.word(&body.tokens[0], "se esperaba `energy` o una pista") else {
@@ -289,6 +329,8 @@ impl Parser {
             };
             if head.value == "energy" {
                 energy = self.single_number(&body, &head).or(energy);
+            } else if head.value == VISUAL {
+                visuals.extend(self.visual(&body.tokens[0], &body.tokens[1..]));
             } else if let Some(p) = self.pattern(head, &body.tokens[1..]) {
                 patterns.push(p);
             }
@@ -300,6 +342,181 @@ impl Parser {
             cycles,
             energy,
             patterns,
+            visuals,
+        })
+    }
+
+    /// El cuerpo de `visual drop:`: un paso de la cadena por línea.
+    fn chain_block(&mut self) -> Vec<ChainLine> {
+        let mut lines = Vec::new();
+        while self.next_is_indented() {
+            let body = self.next_line().unwrap();
+            let Some(word) = self.word(&body.tokens[0], "se esperaba un paso, como rayas o gira")
+            else {
+                continue;
+            };
+            if let Some(args) = self.chain_args(&body.tokens[1..]) {
+                lines.push(ChainLine { word, args });
+            }
+        }
+        lines
+    }
+
+    /// Los valores de un paso: números, `[4 6 8]`, nombres y `kick*0.2`.
+    fn chain_args(&mut self, toks: &[Token]) -> P<Vec<Arg>> {
+        let mut args = Vec::new();
+        let mut i = 0;
+        while let Some(tok) = toks.get(i) {
+            i += 1;
+            match &tok.kind {
+                TokKind::Number(n) => args.push(Arg::Number(Spanned {
+                    value: *n,
+                    pos: tok.pos,
+                })),
+                TokKind::Word(w) => {
+                    let factor = match (toks.get(i), toks.get(i + 1)) {
+                        (Some(star), number) if star.kind == TokKind::Star => {
+                            i += 2;
+                            Some(self.number(number, star, "el factor")?)
+                        }
+                        _ => None,
+                    };
+                    let name = Spanned {
+                        value: w.clone(),
+                        pos: tok.pos,
+                    };
+                    args.push(Arg::Word(name, factor));
+                }
+                TokKind::LBracket => {
+                    let mut values = Vec::new();
+                    loop {
+                        match toks.get(i).map(|t| (&t.kind, t.pos)) {
+                            Some((TokKind::Number(n), pos)) => {
+                                values.push(Spanned { value: *n, pos });
+                                i += 1;
+                            }
+                            Some((TokKind::RBracket, _)) => {
+                                i += 1;
+                                break;
+                            }
+                            Some((_, pos)) => {
+                                self.error_help(
+                                    pos,
+                                    "dentro de `[ ]` solo van números",
+                                    "por ejemplo: caleido [4 6 8 12]",
+                                );
+                                return None;
+                            }
+                            None => {
+                                self.error(tok.pos, "falta cerrar este `[`");
+                                return None;
+                            }
+                        }
+                    }
+                    if values.is_empty() {
+                        self.error(tok.pos, "`[ ]` vacío: pon al menos un número");
+                        return None;
+                    }
+                    args.push(Arg::Steps(values, tok.pos));
+                }
+                _ => {
+                    self.error_help(
+                        tok.pos,
+                        "esto no puede ir en un paso de la cadena",
+                        "van números, `[4 6 8]`, nombres de pistas o fuentes y `kick*0.2`",
+                    );
+                    return None;
+                }
+            }
+        }
+        Some(args)
+    }
+
+    /// El cuerpo de `visual:`: líneas de `ver` sin la palabra `ver`.
+    fn visual_block(&mut self) -> Vec<VisualLine> {
+        let mut lines = Vec::new();
+        while self.next_is_indented() {
+            let body = self.next_line().unwrap();
+            let toks = &body.tokens;
+            // `ver` dentro del bloque sobra, pero no molesta.
+            let skip = usize::from(toks[0].kind == TokKind::Word(VISUAL.into()));
+            lines.extend(self.visual(&toks[0], &toks[skip..]));
+        }
+        lines
+    }
+
+    /// `[pista o sección] forma ["texto"] [color]`. Sin pista ni sección, la
+    /// línea cambia el fondo de donde está: su sección, o toda la pieza.
+    fn visual(&mut self, at: &Token, toks: &[Token]) -> P<VisualLine> {
+        let Some(first) = toks.first() else {
+            self.error_help(
+                at.pos.after(),
+                "falta qué dibujar",
+                "por ejemplo: `ver kick onda roja`",
+            );
+            return None;
+        };
+        let first = self.word(first, "se esperaba una pista, una sección o una forma")?;
+        let mut i = 1;
+        let (target, shape) = if is_visual_word(&first.value) {
+            (None, first)
+        } else {
+            let Some(tok) = toks.get(1) else {
+                self.error_help(
+                    first.pos.after(),
+                    format!("falta qué dibuja `{}`", first.value),
+                    format!("por ejemplo: `ver {} onda`", first.value),
+                );
+                return None;
+            };
+            i = 2;
+            let shape = self.word(tok, "se esperaba una forma, como onda o rayos")?;
+            (Some(first), shape)
+        };
+        let text = match toks.get(i) {
+            Some(Token {
+                kind: TokKind::Str(text),
+                pos,
+            }) => {
+                i += 1;
+                Some(Spanned {
+                    value: text.clone(),
+                    pos: *pos,
+                })
+            }
+            _ => None,
+        };
+        match (&text, shape.value == "texto") {
+            (None, true) => {
+                self.error_help(
+                    shape.pos.after(),
+                    "falta el texto entre comillas",
+                    "por ejemplo: `texto \"GABBER\"`",
+                );
+                return None;
+            }
+            (Some(t), false) => {
+                self.error(t.pos, "solo `texto` lleva algo entre comillas");
+                return None;
+            }
+            _ => {}
+        }
+        let color = match toks.get(i) {
+            Some(tok) => {
+                i += 1;
+                Some(self.word(tok, "se esperaba un color, como rojo o cian")?)
+            }
+            None => None,
+        };
+        if let Some(extra) = toks.get(i) {
+            self.error(extra.pos, "sobra texto al final de la línea");
+            return None;
+        }
+        Some(VisualLine {
+            target,
+            shape,
+            text,
+            color,
         })
     }
 
@@ -312,6 +529,22 @@ impl Parser {
         };
         let kind = self.word(src, "se esperaba un sonido")?;
         let mut rest = 3;
+        // `kick hardstyle`: la palabra tras un golpe, si no es un modificador,
+        // es su estilo. Se valida en el análisis, que sabe cuáles hay.
+        let mut style = None;
+        if matches!(kind.value.as_str(), "kick" | "snare" | "hat")
+            && let Some(Token {
+                kind: TokKind::Word(w),
+                pos,
+            }) = toks.get(3)
+            && !is_modifier(w)
+        {
+            style = Some(Spanned {
+                value: w.clone(),
+                pos: *pos,
+            });
+            rest = 4;
+        }
         let source = match kind.value.as_str() {
             "kick" => Source::Kick,
             "snare" => Source::Snare,
@@ -323,7 +556,10 @@ impl Parser {
                         self.error_help(
                             pos,
                             format!("onda desconocida `{w}`"),
-                            "usa saw, square o sine",
+                            words::suggest(
+                                words::closest(w, Wave::NAMES.iter().copied()),
+                                "usa saw, square, sine, triangle, pulse, noise, hoover, reese o acid",
+                            ),
                         );
                         return None;
                     };
@@ -340,7 +576,7 @@ impl Parser {
                     self.error_help(
                         src.pos.after(),
                         "falta la ruta del sample",
-                        "por ejemplo: sample \"samples/kick.wav\"",
+                        "por ejemplo: sample \"sonidos/tema.mp3\"",
                     );
                     return None;
                 }
@@ -349,7 +585,10 @@ impl Parser {
                 self.error_help(
                     src.pos,
                     format!("sonido desconocido `{other}`"),
-                    "usa kick, snare, hat, synth saw|square|sine o sample \"ruta.wav\"",
+                    words::suggest(
+                        words::closest(other, SOURCES.iter().copied()),
+                        "usa kick, snare, hat, synth (saw, hoover, acid…) o sample \"ruta.mp3\"",
+                    ),
                 );
                 return None;
             }
@@ -361,7 +600,9 @@ impl Parser {
                 value: source,
                 pos: src.pos,
             },
+            style,
             mods,
+            file: None,
         })
     }
 
@@ -374,11 +615,25 @@ impl Parser {
                     value: w.clone(),
                     pos: toks[i].pos,
                 },
-                _ => {
+                other => {
+                    // `gian 0.5`: probablemente una errata de un modificador.
+                    let guess = match other {
+                        TokKind::Word(w) => words::closest(
+                            w,
+                            [
+                                VOICE_MODIFIERS,
+                                TONE_MODIFIERS,
+                                FX_MODIFIERS,
+                                SAMPLE_MODIFIERS,
+                            ]
+                            .concat(),
+                        ),
+                        _ => None,
+                    };
                     self.error_help(
                         toks[i].pos,
                         "se esperaba un modificador",
-                        "sonido: gain, dist, pan, prob · efectos: lpf, hpf, delay, reverb",
+                        words::suggest(guess, modifiers_help()),
                     );
                     return None;
                 }
@@ -392,6 +647,23 @@ impl Parser {
 
     /// `pista pasos... [modificadores...]`. El patrón termina en el primer modificador.
     fn pattern(&mut self, track: Spanned<String>, toks: &[Token]) -> P<PatternLine> {
+        // `bmp 200`: un ajuste mal escrito parece un patrón de un solo trozo.
+        if let [
+            Token {
+                kind: TokKind::Number(_),
+                ..
+            },
+        ] = toks
+            && let Some(setting) =
+                words::closest(&track.value, SETTINGS.iter().copied().chain(["energy"]))
+        {
+            self.error_help(
+                track.pos,
+                format!("`{}` no existe", track.value),
+                words::suggest(Some(setting), ""),
+            );
+            return None;
+        }
         let split = toks
             .iter()
             .position(|t| matches!(&t.kind, TokKind::Word(w) if is_modifier(w)))
@@ -409,18 +681,35 @@ impl Parser {
         Some(PatternLine { track, steps, mods })
     }
 
-    fn steps(&mut self, toks: &[Token], i: &mut usize, open: Option<Pos>) -> P<Vec<Step>> {
+    /// `open` es el `[` o el `<` que se está cerrando, si hay uno.
+    fn steps(&mut self, toks: &[Token], i: &mut usize, open: Option<(Pos, bool)>) -> P<Vec<Step>> {
         let mut out = Vec::new();
+        // Dentro de `< >` cada palabra es un elemento entero: `<x... x.x.>`
+        // alterna dos compases, no ocho pasos.
+        let alt = matches!(open, Some((_, true)));
         while let Some(tok) = toks.get(*i) {
             *i += 1;
             match &tok.kind {
-                TokKind::RBracket if open.is_some() => return Some(out),
+                TokKind::RBracket if matches!(open, Some((_, false))) => return Some(out),
+                TokKind::RAngle if alt => return Some(out),
                 TokKind::RBracket => {
                     self.error(tok.pos, "`]` sin su `[`");
                     return None;
                 }
+                TokKind::RAngle => {
+                    self.error(tok.pos, "`>` sin su `<`");
+                    return None;
+                }
+                TokKind::LAngle => {
+                    let inner = self.steps(toks, i, Some((tok.pos, true)))?;
+                    if inner.is_empty() {
+                        self.error(tok.pos, "`< >` vacío");
+                        return None;
+                    }
+                    out.push(Step::Alt(inner));
+                }
                 TokKind::LBracket => {
-                    let inner = self.steps(toks, i, Some(tok.pos))?;
+                    let inner = self.steps(toks, i, Some((tok.pos, false)))?;
                     if inner.is_empty() {
                         self.error(tok.pos, "grupo vacío");
                         return None;
@@ -440,7 +729,28 @@ impl Parser {
                         );
                         return None;
                     }
-                    out.extend(steps);
+                    if alt && steps.len() > 1 {
+                        out.push(Step::Group(steps));
+                    } else {
+                        out.extend(steps);
+                    }
+                }
+                TokKind::Number(n) => {
+                    if *n < 0.0 || n.fract() != 0.0 || *n >= MAX_SLICES as f64 {
+                        self.error_help(
+                            tok.pos,
+                            format!("`{n}` no es un trozo"),
+                            format!(
+                                "los trozos se cuentan desde 0 y van hasta {}",
+                                MAX_SLICES - 1
+                            ),
+                        );
+                        return None;
+                    }
+                    out.push(Step::Atom(Spanned {
+                        value: Atom::Slice(*n as u8),
+                        pos: tok.pos,
+                    }));
                 }
                 TokKind::Star => {
                     let Some(prev) = out.pop() else {
@@ -465,8 +775,9 @@ impl Parser {
                 }
             }
         }
-        if let Some(pos) = open {
-            self.error(pos, "falta cerrar este `[`");
+        if let Some((pos, alt)) = open {
+            let which = if alt { "<" } else { "[" };
+            self.error(pos, format!("falta cerrar este `{which}`"));
             return None;
         }
         Some(out)

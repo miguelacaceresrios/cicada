@@ -1,119 +1,74 @@
 ﻿<#
 .SYNOPSIS
-    Instala CICADA para el usuario actual (no pide permisos de administrador).
+    Instala CICADA desde el código: compila, genera el instalador y lo
+    ejecuta.
 
 .DESCRIPTION
-    Funciona en los dos casos:
-      - dentro del repositorio, donde compila con cargo;
-      - dentro del zip de la página de releases, donde ya trae los binarios.
+    Quien no programa no necesita esto: el instalador, cicada-setup-<versión>.exe,
+    está en la página de versiones de GitHub y se instala con doble clic.
 
-    En ambos:
-      - copia los programas a %LOCALAPPDATA%\Programs\CICADA;
-      - crea accesos directos en el Escritorio y en el menú Inicio;
-      - añade la CLI `cicada` al PATH del usuario;
-      - asocia los archivos .cicada con CICADA Studio;
-      - copia los ejemplos a Documentos\CICADA sin pisar los que ya existan.
-
-    Para desinstalar: uninstall.ps1 (queda también en la carpeta instalada).
+    Aquí se usa el mismo instalador, para que instalar desde el código y desde
+    GitHub den exactamente lo mismo. Hacen falta Rust (https://rustup.rs) e
+    Inno Setup 6 (winget install JRSoftware.InnoSetup).
 #>
 param(
     # Usar los ejecutables ya compilados en target\release.
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    # No abrir Studio al terminar.
+    [switch]$NoLaunch
 )
 
 $ErrorActionPreference = 'Stop'
-$root = $PSScriptRoot
-$dest = Join-Path $env:LOCALAPPDATA 'Programs\CICADA'
-$docs = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'CICADA'
-
-function Step($text) { Write-Host "  - $text" }
+$studio = Join-Path $env:LOCALAPPDATA 'Programs\CICADA\cicada-studio.exe'
 
 Write-Host ''
-Write-Host 'CICADA - instalación' -ForegroundColor Red
+Write-Host '  CICADA ' -ForegroundColor Red -NoNewline
+Write-Host 'instalación desde el código' -ForegroundColor DarkGray
 Write-Host ''
 
-# El zip de releases trae los .exe al lado del script; el repositorio, no.
-$prebuilt = Test-Path (Join-Path $root 'cicada-studio.exe')
-$binaries = if ($prebuilt) { $root } else { Join-Path $root 'target\release' }
-
-if (-not $prebuilt -and -not $SkipBuild) {
-    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-        throw 'Hace falta Rust para compilar CICADA: https://rustup.rs'
+try {
+    if (-not $SkipBuild -and -not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        throw 'Hace falta Rust para compilar CICADA: https://rustup.rs. Si no vas a programar, descarga el instalador de GitHub.'
     }
-    Step 'Compilando (la primera vez tarda unos minutos)...'
-    cargo build --release -p cicada-studio -p cicada-cli --manifest-path (Join-Path $root 'Cargo.toml')
-    if ($LASTEXITCODE -ne 0) { throw 'La compilación falló.' }
-}
+    $build = Join-Path $PSScriptRoot 'installer\build.ps1'
+    $setup = & $build -SkipBuild:$SkipBuild | Select-Object -Last 1
 
-foreach ($exe in 'cicada-studio.exe', 'cicada.exe') {
-    if (-not (Test-Path (Join-Path $binaries $exe))) {
-        throw "Falta $exe en $binaries. Ejecuta el script sin -SkipBuild."
+    # Studio guarda lo que no se ha guardado en su sesión al cerrarse, así
+    # que se le pide que se cierre y vuelve a abrirse igual que estaba.
+    $running = { Get-Process cicada-studio -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $studio } }
+    $close = {
+        $open = @(& $running)
+        if ($open.Count -eq 0) { return }
+        Write-Host '  Cerrando CICADA Studio (tus pestañas vuelven al abrirlo)...' -ForegroundColor DarkGray
+        foreach ($p in $open) { [void]$p.CloseMainWindow() }
+        $deadline = (Get-Date).AddSeconds(15)
+        while ((& $running) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        if (& $running) { throw 'CICADA Studio no se cerró; ciérralo y vuelve a probar.' }
+    }
+
+    # Sin preguntas, como cuando Studio se actualiza. Studio se abre aparte:
+    # si lo abriera el instalador, `-Wait` esperaría también a que se cerrase.
+    $arguments = @('/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS')
+    & $close
+    $process = Start-Process $setup -ArgumentList $arguments -Wait -PassThru
+    # El 5 es que había algo abierto: alguien abrió Studio a mitad. Otra vez.
+    if ($process.ExitCode -eq 5) {
+        & $close
+        $process = Start-Process $setup -ArgumentList $arguments -Wait -PassThru
+    }
+    if ($process.ExitCode -ne 0) { throw "el instalador terminó con el código $($process.ExitCode)" }
+    if (-not $NoLaunch) {
+        Start-Process $studio -WorkingDirectory (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'CICADA')
     }
 }
-
-# Si Studio está abierto, Windows no deja reemplazar el ejecutable.
-if (Get-Process cicada-studio -ErrorAction SilentlyContinue) {
-    throw 'Cierra CICADA Studio antes de instalar.'
+catch {
+    Write-Host ''
+    Write-Host "  No se pudo instalar: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host ''
+    exit 1
 }
-
-Step "Copiando a $dest"
-New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item (Join-Path $binaries 'cicada-studio.exe') $dest -Force
-Copy-Item (Join-Path $binaries 'cicada.exe') $dest -Force
-$icon = if ($prebuilt) { Join-Path $root 'cicada.ico' } else { Join-Path $root 'crates\cicada-studio\assets\icon.ico' }
-Copy-Item $icon (Join-Path $dest 'cicada.ico') -Force
-Copy-Item (Join-Path $root 'uninstall.ps1') $dest -Force
-$studio = Join-Path $dest 'cicada-studio.exe'
-
-Step "Ejemplos en $docs"
-New-Item -ItemType Directory -Force $docs | Out-Null
-$examples = Join-Path $root 'examples'
-Get-ChildItem $examples -Recurse -Filter *.cicada | ForEach-Object {
-    # Se respeta la carpeta del disco de ejemplo, que importa su paleta.
-    $rel = $_.FullName.Substring($examples.Length).Trim([char]92)
-    $target = Join-Path $docs $rel
-    $dir = Split-Path $target
-    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
-    if (-not (Test-Path $target)) { Copy-Item $_.FullName $target }
-}
-
-Step 'Accesos directos en el Escritorio y el menú Inicio'
-$shell = New-Object -ComObject WScript.Shell
-foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
-    $link = $shell.CreateShortcut((Join-Path $dir 'CICADA Studio.lnk'))
-    $link.TargetPath = $studio
-    $link.WorkingDirectory = $docs
-    $link.IconLocation = "$studio,0"
-    $link.Description = 'CICADA Studio: música electronica escrita como código'
-    $link.Save()
-}
-
-Step 'CLI `cicada` en el PATH del usuario'
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (-not $userPath) { $userPath = '' }
-if (($userPath -split ';') -notcontains $dest) {
-    [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ";$dest").TrimStart(';'), 'User')
-}
-
-Step 'Archivos .cicada se abren con CICADA Studio'
-$classes = 'HKCU:\Software\Classes'
-function Set-Default($key, $value) {
-    if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
-    Set-Item -Path $key -Value $value
-}
-Set-Default "$classes\.cicada" 'CICADA.Track'
-Set-Default "$classes\CICADA.Track" 'Pieza de CICADA'
-Set-Default "$classes\CICADA.Track\DefaultIcon" "`"$(Join-Path $dest 'cicada.ico')`""
-Set-Default "$classes\CICADA.Track\shell\open\command" "`"$studio`" `"%1`""
-
-# Avisa al Explorador para que muestre el icono nuevo sin reiniciar.
-Add-Type -Namespace Cicada -Name Shell -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("shell32.dll")]
-public static extern void SHChangeNotify(int eventId, int flags, System.IntPtr item1, System.IntPtr item2);
-'@
-[Cicada.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 
 Write-Host ''
-Write-Host 'Listo. Abre "CICADA Studio" desde el Escritorio.' -ForegroundColor Green
-Write-Host 'La CLI `cicada` estará disponible en las terminales que abras a partir de ahora.'
+Write-Host '  CICADA está instalado.' -ForegroundColor Green
+Write-Host '  Se desinstala desde Configuración > Aplicaciones, como cualquier programa.' -ForegroundColor DarkGray
 Write-Host ''

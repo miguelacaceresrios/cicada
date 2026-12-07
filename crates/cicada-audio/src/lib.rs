@@ -1,5 +1,6 @@
 //! Audio de CICADA: eventos de la IR → muestras.
 
+pub mod decode;
 mod engine;
 mod fx;
 #[cfg(feature = "realtime")]
@@ -9,7 +10,7 @@ mod voice;
 use std::fmt;
 use std::path::Path;
 
-pub use engine::{Engine, render};
+pub use engine::{Engine, LEVEL_RATE, Levels, render, render_measured};
 
 /// Comprueba que los samples de la pieza existen y se pueden leer.
 ///
@@ -24,26 +25,49 @@ pub fn check_samples(
         .tracks
         .iter()
         .filter_map(|track| {
-            let cicada_core::Sound::Sample(path) = &track.sound else {
+            let cicada_core::Sound::Sample(sample) = &track.sound else {
                 return None;
             };
+            let path = &sample.path;
             let full = base_dir.join(path);
-            let problem = if !full.exists() {
-                format!("no existe el sample `{path}`")
-            } else if hound::WavReader::open(&full).is_err() {
-                format!("`{path}` no es un WAV que CICADA sepa leer")
+            let diag = if !full.exists() {
+                cicada_core::Diagnostic::new(track.pos, format!("no existe el sample `{path}`"))
+                    .with_help(format!(
+                        "la ruta es relativa al archivo que declara el sample: se buscó en {}",
+                        full.display()
+                    ))
             } else {
-                return None;
+                match decode::probe(&full) {
+                    Err(e) => cicada_core::Diagnostic::new(
+                        track.pos,
+                        format!("no se puede leer `{path}`: {e}"),
+                    )
+                    .with_help("CICADA lee wav, mp3, flac, ogg y m4a"),
+                    // Un tramo que empieza después del final no sonaría nunca.
+                    Ok(Some(seconds)) if sample.from >= seconds => cicada_core::Diagnostic::new(
+                        track.pos,
+                        format!(
+                            "`{path}` dura {}, y el tramo empieza en el segundo {}",
+                            minutes(seconds),
+                            sample.from
+                        ),
+                    )
+                    .with_help("baja `desde`"),
+                    Ok(_) => return None,
+                }
             };
-            Some(
-                cicada_core::Diagnostic::new(track.pos, problem).with_help(format!(
-                    "la ruta es relativa al archivo .cicada: se buscó en {}",
-                    full.display()
-                )),
-            )
+            Some(match &track.file {
+                Some(file) => diag.in_file(file),
+                None => diag,
+            })
         })
         .collect()
 }
+/// `192.5` → `3:12.5`.
+fn minutes(seconds: f64) -> String {
+    format!("{}:{:04.1}", (seconds / 60.0) as u64, seconds % 60.0)
+}
+
 pub use fx::CHANNELS;
 
 #[derive(Debug)]

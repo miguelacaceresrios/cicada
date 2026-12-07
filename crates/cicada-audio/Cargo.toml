@@ -12,4 +12,5 @@ realtime = ["dep:cpal"]
 [dependencies]
 cicada-core.workspace = true
 hound.workspace = true
+symphonia.workspace = true
 cpal = { workspace = true, optional = true }

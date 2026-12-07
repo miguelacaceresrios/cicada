@@ -1,0 +1,53 @@
+# Hard bass: kick en cada tiempo, el donk rebotando a contratiempo y un bajo
+# reese que se mueve. El lead es un supersaw: siete sierras desafinadas.
+title "Pump"
+artist "CICADA"
+
+bpm 155
+seed 3
+
+kick  = kick hardstyle tune 48 decay 0.3
+donk  = kick donk gain 0.7 pan 0.15
+bajo  = synth reese gain 0.5 dist 0.4 lpf 900 pump 0.7
+lead  = synth saw voices 7 detune 0.35 attack 0.005 release 0.3 gain 0.22 hpf 500 chorus 0.3 delay 0.25 tiempo 0.75 reverb 0.25 sala 0.7
+clap  = snare clap gain 0.75 hpf 900 reverb 0.3 sala 0.4
+abier = hat open gain 0.4 hpf 6000 decay 0.15
+hat   = hat gain 0.35
+
+intro 8:
+  energy 0.4
+  kick  x...x...x...x...
+  abier ..x...x...x...x.
+
+build 8:
+  energy 0.7
+  kick  x...x...x...x...
+  clap  ....x.......x...
+  abier ..x...x...x...x.
+  donk  ..x...x...x...x.
+  bajo  ~ F1 ~ F1 ~ F1 ~ F1
+
+drop 16:
+  energy 1
+  ver kick texto "PUMP" blanco
+  kick  X...x...X...x... dist 0.5
+  clap  ....x.......x...
+  abier ..x...x...x...x.
+  donk  ..x...x...x...x.
+  hat   x?x?x?x?x?x?x?x? prob 0.6
+  bajo  ~ F1 ~ F2 ~ F1 ~ G#1
+  lead  F4 G#4 C5 G#4 D#5 C5 G#4 G4
+
+break 4:
+  energy 0.3
+  lead  F4 ~ C5 ~ G#4 ~ G4 ~
+
+drop2 16:
+  energy 1
+  kick  X...x...X...x... dist 0.6
+  clap  ....x.......x...
+  abier ..x...x...x...x.
+  donk  ..x.x.x...x.x.x.
+  hat   x?x?x?x?x?x?x?x? prob 0.6
+  bajo  ~ F1 ~ F2 ~ D#1 ~ D#2
+  lead  F5 G#4 C5 G#4 [D#5 F5] C5 G#4 G4

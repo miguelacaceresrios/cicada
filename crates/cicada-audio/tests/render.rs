@@ -21,7 +21,18 @@ fn window(from: f64, to: f64) -> std::ops::Range<usize> {
 
 #[test]
 fn same_code_same_samples() {
-    let src = include_str!("../../../examples/04-efectos.cicada");
+    // Con efectos y azar: lo que más fácil podría variar entre dos renders.
+    let src = "bpm 195
+seed 7
+length 4
+bajo  = synth sine lpf 250 gain 0.55
+plomo = synth square hpf 500 delay 0.35 reverb 0.3 gain 0.28
+kick   X...x...X...x... dist 0.9
+snare  ....x.......x... gain 0.8 pan -0.3
+hat    x?x?x?x?x?x?x?x? gain 0.55 pan 0.35
+bajo   C1 C1 G0 C1
+plomo  C4 [D#4 D4] G4 [C5 G4] pan 0.4
+";
     assert_eq!(render_src(src), render_src(src));
 }
 
@@ -191,4 +202,42 @@ length 2
     );
     let ratio = rms(&mitad) / rms(&entero);
     assert!((ratio - 0.5).abs() < 0.01, "salió {ratio}, se esperaba 0.5");
+}
+
+#[test]
+fn pump_ducks_after_each_kick() {
+    // Un acorde que suena todo el ciclo y un kick en cada tiempo: con `pump`,
+    // justo después del kick el acorde casi no se oye y antes del siguiente
+    // ya ha vuelto. El kick va a volumen 0: dispara el bombeo sin taparlo.
+    let src = |pump: &str| {
+        format!(
+            "bpm 120\nlength 1\npad = synth saw gain 0.5{pump}\npad C3\nkick x...x...x...x... gain 0\n"
+        )
+    };
+    let plain = render_src(&src(""));
+    let pumped = render_src(&src(" pump 1"));
+    let beat = 0.5;
+    // Medido en el segundo tiempo, para no contar el ataque de las voces.
+    let just_after = |x: &[f32]| rms(&x[window(beat + 0.01, beat + 0.04)]);
+    let before_next = |x: &[f32]| rms(&x[window(2.0 * beat - 0.08, 2.0 * beat - 0.02)]);
+    assert!(just_after(&pumped) < 0.6 * just_after(&plain));
+    assert!(before_next(&pumped) > 0.6 * before_next(&plain));
+}
+
+#[test]
+fn crush_leaves_fewer_levels() {
+    let src = |crush: &str| format!("length 1\npad = synth sine gain 0.5{crush}\npad C4\n");
+    let distinct = |x: &[f32]| {
+        let mut values: Vec<i64> = x[window(0.2, 0.4)]
+            .iter()
+            .map(|v| (v * 1e6) as i64)
+            .collect();
+        values.sort_unstable();
+        values.dedup();
+        values.len()
+    };
+    let clean = render_src(&src(""));
+    let crushed = render_src(&src(" crush 1"));
+    assert!(distinct(&crushed) * 4 < distinct(&clean));
+    assert!(rms(&crushed[window(0.2, 0.4)]) > 0.01);
 }

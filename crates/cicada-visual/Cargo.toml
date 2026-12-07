@@ -14,3 +14,4 @@ fontdue.workspace = true
 
 [dev-dependencies]
 cicada-audio.workspace = true
+naga = { version = "30", features = ["wgsl-in"] }

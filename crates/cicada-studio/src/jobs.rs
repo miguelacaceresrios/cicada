@@ -17,8 +17,12 @@ pub struct Loaded {
     pub program: Program,
     pub source: String,
     pub audio: Arc<[f32]>,
+    /// Cuánto suena cada pista en cada momento, para los medidores.
+    pub levels: Arc<cicada_audio::Levels>,
 }
 
+/// Lo que suena en la vista previa: las pistas de `muted` se quedan fuera
+/// del audio, pero no de las visuales ni de lo que se exporta.
 pub fn render_preview(
     ctx: &egui::Context,
     generation: u64,
@@ -26,16 +30,22 @@ pub fn render_preview(
     source: String,
     sample_rate: u32,
     base_dir: PathBuf,
+    muted: Vec<usize>,
 ) -> Receiver<Result<Loaded, String>> {
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let result = cicada_audio::render(&program, sample_rate, &base_dir)
-            .map(|audio| Loaded {
+        let mut audible = program.clone();
+        for section in &mut audible.sections {
+            section.layers.retain(|l| !muted.contains(&l.track));
+        }
+        let result = cicada_audio::render_measured(&audible, sample_rate, &base_dir)
+            .map(|(audio, levels)| Loaded {
                 generation,
                 program,
                 source,
                 audio: audio.into(),
+                levels: Arc::new(levels),
             })
             .map_err(|e| e.to_string());
         let _ = tx.send(result);

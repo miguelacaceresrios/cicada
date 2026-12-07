@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use cicada_core::{Diagnostic, Program, compile_with};
+use cicada_core::{Diagnostic, Program, Sample, Sound, compile_with};
 
 /// Compila `main` con una colección de archivos en memoria.
 fn compile(main: &str, files: &[(&str, &str)]) -> Result<Program, Vec<Diagnostic>> {
@@ -119,4 +119,61 @@ fn without_a_loader_an_import_explains_itself() {
     // fallar con algo sobre sintaxis.
     let err = cicada_core::compile("import \"p.cicada\"\nkick x...\n").unwrap_err();
     assert_eq!(err[0].message, "no se pudo importar `p.cicada`");
+}
+
+#[test]
+fn paths_are_relative_to_the_file_that_writes_them() {
+    // Un pack en su carpeta: la paleta importa a su vecina y usa un sample
+    // suyo, sin saber dónde está el track.
+    let p = compile(
+        "import \"pack/paleta.cicada\"\ngolpe x...\nbum x...\n",
+        &[
+            (
+                "pack/paleta.cicada",
+                "import \"bombos.cicada\"\nbum = sample \"wav/bum.wav\"\n",
+            ),
+            ("pack/bombos.cicada", "golpe = kick\n"),
+        ],
+    )
+    .unwrap();
+    let bum = p.tracks.iter().find(|t| t.name == "bum").unwrap();
+    assert_eq!(bum.sound, Sound::Sample(Sample::new("pack/wav/bum.wav")));
+    assert_eq!(bum.file.as_deref(), Some("pack/paleta.cicada"));
+}
+
+#[test]
+fn a_shared_palette_comes_in_once() {
+    // Dos paletas que traen la misma base no chocan consigo mismas.
+    let p = compile(
+        "import \"a.cicada\"\nimport \"b.cicada\"\ngolpe x...\n",
+        &[
+            ("a.cicada", "import \"base.cicada\"\nx = snare\n"),
+            ("b.cicada", "import \"base.cicada\"\ny = hat\n"),
+            ("base.cicada", "golpe = kick\n"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(p.tracks.len(), 3);
+}
+
+#[test]
+fn a_bad_value_in_a_palette_points_at_the_palette() {
+    let err = errors(
+        "import \"p.cicada\"\nkick x...\n",
+        &[("p.cicada", "# sonidos\ngolpe = kick gain 9\n")],
+    );
+    assert_eq!(err[0].message, "`gain` debe estar entre 0 y 4");
+    assert_eq!(err[0].file.as_deref(), Some("p.cicada"));
+    assert_eq!(err[0].pos.line, 2);
+}
+
+#[test]
+fn locate_resolves_against_the_writer() {
+    use cicada_core::import::locate;
+    assert_eq!(locate(None, "pack/p.cicada"), "pack/p.cicada");
+    assert_eq!(locate(Some("pack/p.cicada"), "b.cicada"), "pack/b.cicada");
+    assert_eq!(locate(Some("pack/p.cicada"), "../b.cicada"), "b.cicada");
+    assert_eq!(locate(Some("p.cicada"), "../b.cicada"), "../b.cicada");
+    assert_eq!(locate(Some(r"a\p.cicada"), "./wav/k.wav"), "a/wav/k.wav");
+    assert_eq!(locate(Some("pack/p.cicada"), "C:/k.wav"), "C:/k.wav");
 }

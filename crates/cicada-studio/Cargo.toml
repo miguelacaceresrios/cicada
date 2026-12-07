@@ -13,9 +13,14 @@ path = "src/main.rs"
 cicada-core.workspace = true
 cicada-audio.workspace = true
 cicada-visual.workspace = true
-eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "accesskit", "persistence"] }
 rfd = "0.17"
+dirs = "6"
 png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Para ver si hay una versión nueva y descargarla.
+ureq = "3"
 
 [build-dependencies]
 winresource = "0.1"

@@ -3,8 +3,10 @@
 
 use serde::Serialize;
 
+use crate::chain::Chain;
 use crate::program::{Event, Program, SectionKind};
 use crate::time::Rational;
+use crate::visual::{Backdrop, Look};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Ir {
@@ -27,6 +29,8 @@ pub struct Ir {
 pub struct IrTrack {
     pub name: String,
     pub sound: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -36,6 +40,13 @@ pub struct IrSection {
     pub start: i64,
     pub length: i64,
     pub energy: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<Backdrop>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chain: Option<Chain>,
+    /// Lo que dibujan algunas pistas solo en esta sección, por nombre.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<(String, Look)>,
 }
 
 impl Program {
@@ -55,6 +66,7 @@ impl Program {
                 .map(|t| IrTrack {
                     name: t.name.clone(),
                     sound: t.sound.describe(),
+                    look: t.look.clone(),
                 })
                 .collect(),
             sections: self
@@ -66,6 +78,13 @@ impl Program {
                     start: s.start,
                     length: s.length,
                     energy: s.energy,
+                    backdrop: s.backdrop,
+                    chain: s.chain.clone(),
+                    looks: s
+                        .looks
+                        .iter()
+                        .map(|(track, look)| (self.tracks[*track].name.clone(), look.clone()))
+                        .collect(),
                 })
                 .collect(),
             events: self.query(Rational::ZERO, Rational::int(self.length())),

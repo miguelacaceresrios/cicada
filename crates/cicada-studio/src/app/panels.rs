@@ -1,0 +1,428 @@
+//! La disposición de Studio: fondo, barra de arriba, menús y transporte.
+
+use super::*;
+
+impl Studio {
+    /// Todo Studio: el fondo, la barra de arriba y las ventanas.
+    pub(super) fn layout(&mut self, ui: &mut egui::Ui, now: f64) {
+        let ctx = ui.ctx().clone();
+        let screen = ui.max_rect();
+        self.wallpaper(ui.painter(), screen);
+        let inner = screen.shrink(GAP);
+        let bar = Rect::from_min_size(inner.min, vec2(inner.width(), BAR_HEIGHT));
+        self.bar(ui, &ctx, bar);
+        let body = inner.with_min_y(bar.bottom() + GAP);
+        let split = self.divider(ui, body);
+        self.editor_window(ui, body.with_max_x(split - GAP / 2.0), now);
+        self.stage(ui, body.with_min_x(split + GAP / 2.0));
+        self.toasts(&ctx, inner.with_min_y(bar.bottom() + GAP));
+        self.drop_hint(&ctx, screen);
+    }
+
+    /// Mientras se arrastra un archivo sobre la ventana, dónde soltarlo.
+    fn drop_hint(&self, ctx: &egui::Context, screen: Rect) {
+        if ctx.input(|i| i.raw.hovered_files.is_empty()) {
+            return;
+        }
+        let t = self.theme();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("soltar"),
+        ));
+        painter.rect_filled(screen, 0.0, Color32::from_black_alpha(150));
+        let area = screen.shrink(GAP * 3.0);
+        painter.rect_stroke(
+            area,
+            widgets::RADIUS * 1.5,
+            Stroke::new(2.0, t.accent),
+            egui::StrokeKind::Inside,
+        );
+        widgets::icon(
+            &painter,
+            area.center() - vec2(0.0, 44.0),
+            40.0,
+            Icon::Import,
+            t.accent,
+        );
+        painter.text(
+            area.center() + vec2(0.0, 6.0),
+            Align2::CENTER_CENTER,
+            "suelta para importar",
+            FontId::new(20.0, theme::bold()),
+            t.text,
+        );
+        painter.text(
+            area.center() + vec2(0.0, 34.0),
+            Align2::CENTER_CENTER,
+            "wav · mp3 · flac · ogg · m4a  ·  o una pieza .cicada para abrirla",
+            FontId::proportional(13.0),
+            t.dim,
+        );
+    }
+
+    /// Detrás de las ventanas, la vista previa desenfocada: el escritorio
+    /// cambia de color con la música.
+    fn wallpaper(&self, painter: &egui::Painter, screen: Rect) {
+        let t = self.theme();
+        painter.rect_filled(screen, 0.0, t.bg);
+        if let Some(tex) = &self.wallpaper {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            painter.image(tex.id(), screen, uv, Color32::from_gray(150));
+            let veil = Color32::from_rgba_unmultiplied(t.bg.r(), t.bg.g(), t.bg.b(), 120);
+            painter.rect_filled(screen, 0.0, veil);
+        }
+    }
+
+    /// El hueco entre editor y escenario se arrastra para repartir el ancho.
+    fn divider(&mut self, ui: &mut egui::Ui, body: Rect) -> f32 {
+        let x = body.left() + body.width() * self.split;
+        let handle = Rect::from_x_y_ranges(x - GAP / 2.0..=x + GAP / 2.0, body.y_range());
+        let response = ui.interact(handle, egui::Id::new("division"), Sense::drag());
+        if let Some(p) = response.interact_pointer_pos() {
+            self.split = ((p.x - body.left()) / body.width()).clamp(SPLIT_RANGE.0, SPLIT_RANGE.1);
+        }
+        if response.hovered() || response.dragged() {
+            let grip = Rect::from_center_size(handle.center(), vec2(3.0, 56.0));
+            ui.painter().rect_filled(grip, 1.5, self.theme().accent);
+        }
+        response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        body.left() + body.width() * self.split
+    }
+
+    // ── Barra de arriba ──────────────────────────────────────────────────
+
+    /// Tres islas flotantes: los menús, el transporte y, a la derecha, tempo,
+    /// volumen y tema. Si no caben, los botones se quedan en su icono.
+    fn bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) {
+        let t = self.theme();
+        let pad = 8.0;
+        // Lo que ocupan las islas enteras, medido la última vez que cupieron.
+        let [left_full, right_full] = self.bar_widths;
+        self.compact_bar =
+            left_full + right_full + TRANSPORT_WIDTH + 2.0 * (GAP + pad) > bar.width();
+        let compact = self.compact_bar;
+
+        let left = self.island(
+            ui,
+            bar.shrink2(vec2(pad, 0.0)),
+            Layout::left_to_right(Align::Center),
+            |studio, ui| {
+                ui.add_space(4.0);
+                // Vuelve a la pieza propia: cierra las guías y deja las
+                // pruebas. Encendido cuando ya se está en ella.
+                let home = studio.learning.is_none() && studio.scratch.is_none();
+                if widgets::bar_button(ui, Icon::Home, "inicio", home, compact, t, None)
+                    .on_hover_text("Volver a tu pieza")
+                    .clicked()
+                {
+                    studio.go_home();
+                }
+                studio.file_menu(ui);
+                studio.import_button(ui);
+                studio.export_menu(ui, ctx);
+                studio.guides_button(ui);
+            },
+        );
+
+        let right = self.island(
+            ui,
+            bar.shrink2(vec2(pad, 0.0)),
+            Layout::right_to_left(Align::Center),
+            |studio, ui| {
+                ui.add_space(4.0);
+                studio.theme_menu(ui, ctx);
+                studio.update_button(ui);
+                studio.volume(ui);
+                // El tempo ya está en «info»: es lo primero que sobra.
+                if let Some(program) = studio.program.as_ref().filter(|_| !compact) {
+                    ui.label(
+                        RichText::new(format!("{} bpm", program.bpm))
+                            .family(theme::bold())
+                            .size(13.0)
+                            .color(t.dim),
+                    );
+                    ui.add_space(4.0);
+                }
+            },
+        );
+        if !compact {
+            self.bar_widths = [left.width(), right.width()];
+        }
+
+        // El transporte, en el centro; si no cabe ahí, en el hueco que dejan
+        // las otras dos.
+        let x = (bar.center().x - TRANSPORT_WIDTH / 2.0)
+            .min(right.left() - GAP - TRANSPORT_WIDTH)
+            .max(left.right() + GAP);
+        let center = Rect::from_min_size(pos2(x, bar.top()), vec2(TRANSPORT_WIDTH, bar.height()));
+        ui.painter().add(widgets::island(center, t));
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(center.shrink2(vec2(4.0, 0.0)))
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| self.transport(ui),
+        );
+    }
+
+    /// Pone `contents` dentro de una isla que se ajusta a lo que ocupa, y
+    /// devuelve la isla.
+    fn island(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        layout: Layout,
+        contents: impl FnOnce(&mut Studio, &mut egui::Ui),
+    ) -> Rect {
+        // El fondo se reserva antes y se dibuja después, cuando se sabe el
+        // tamaño de lo de dentro.
+        let background = ui.painter().add(egui::Shape::Noop);
+        let used = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(area).layout(layout), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                contents(self, ui);
+            })
+            .response
+            .rect;
+        let rect = Rect::from_x_y_ranges(used.left() - 8.0..=used.right() + 8.0, area.y_range());
+        ui.painter()
+            .set(background, widgets::island(rect, self.theme()));
+        rect
+    }
+
+    fn file_menu(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme();
+        let compact = self.compact_bar;
+        let mut menu = |ui: &mut egui::Ui| {
+            let item = |label| egui::Button::new(label);
+            if ui
+                .add(item("Nueva pieza").shortcut_text("Ctrl+N"))
+                .clicked()
+            {
+                self.new_file();
+            }
+            if ui.add(item("Abrir…").shortcut_text("Ctrl+O")).clicked() {
+                self.open_dialog();
+            }
+            if ui.add(item("Guardar").shortcut_text("Ctrl+S")).clicked() {
+                self.save_file();
+            }
+            ui.separator();
+            if ui.add(item("Buscar actualizaciones")).clicked() {
+                self.check_updates(true);
+            }
+            ui.label(
+                RichText::new(format!("CICADA {}", crate::update::CURRENT))
+                    .size(11.0)
+                    .color(self.theme().gutter),
+            );
+        };
+        widgets::bar_button(
+            ui,
+            Icon::File,
+            "archivo",
+            false,
+            compact,
+            t,
+            Some(&mut menu),
+        );
+    }
+
+    fn export_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let t = self.theme();
+        let compact = self.compact_bar;
+        let ready = self.program.is_some() && self.export.is_none();
+        ui.add_enabled_ui(ready, |ui| {
+            let mut menu = |ui: &mut egui::Ui| {
+                if ui
+                    .add(egui::Button::new("Audio").shortcut_text("WAV"))
+                    .clicked()
+                {
+                    self.export_wav(ctx);
+                }
+                if ui
+                    .add(egui::Button::new("Vídeo con visuales").shortcut_text("MP4"))
+                    .clicked()
+                {
+                    self.export_video(ctx);
+                }
+            };
+            widgets::bar_button(
+                ui,
+                Icon::Export,
+                "exportar",
+                false,
+                compact,
+                t,
+                Some(&mut menu),
+            );
+        });
+    }
+
+    fn import_button(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme();
+        let compact = self.compact_bar;
+        let mut menu = |ui: &mut egui::Ui| {
+            if ui
+                .add(egui::Button::new("Archivo de audio…").shortcut_text("wav mp3 flac"))
+                .on_hover_text("También puedes arrastrarlo a la ventana")
+                .clicked()
+            {
+                self.import_dialog();
+            }
+            if ui
+                .add(egui::Button::new("Desde un enlace…").shortcut_text("YouTube"))
+                .clicked()
+            {
+                self.open_link(None);
+            }
+        };
+        widgets::bar_button(
+            ui,
+            Icon::Import,
+            "importar",
+            false,
+            compact,
+            t,
+            Some(&mut menu),
+        );
+    }
+
+    /// Abre y cierra el panel de las guías.
+    fn guides_button(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme();
+        let on = self.learning.is_some();
+        if widgets::bar_button(ui, Icon::Book, "guías", on, self.compact_bar, t, None)
+            .on_hover_text("Aprende paso a paso · F1")
+            .clicked()
+        {
+            self.toggle_guides();
+        }
+    }
+
+    fn theme_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let t = self.theme();
+        let compact = self.compact_bar;
+        let mut menu = |ui: &mut egui::Ui| {
+            for (i, theme) in THEMES.iter().enumerate() {
+                let picked = ui
+                    .horizontal(|ui| {
+                        for color in theme.swatches() {
+                            let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 5.0, color);
+                        }
+                        ui.selectable_label(i == self.theme, theme.name)
+                    })
+                    .inner
+                    .clicked();
+                if picked {
+                    self.theme = i;
+                    theme::apply(ctx, theme);
+                }
+            }
+        };
+        widgets::bar_button(
+            ui,
+            Icon::Palette,
+            "tema",
+            false,
+            compact,
+            t,
+            Some(&mut menu),
+        );
+    }
+
+    /// Parar, reproducir, el tiempo y un punto por tiempo del compás.
+    fn transport(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme();
+        let ready = self.player.is_some() && self.program.is_some();
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if round_button(ui, Icon::Stop, 30.0, t.raised, ready, t)
+            .on_hover_text("Parar y volver al inicio")
+            .clicked()
+        {
+            self.stop();
+        }
+        let icon = if self.playing() {
+            Icon::Pause
+        } else {
+            Icon::Play
+        };
+        let play = round_button(ui, icon, 36.0, t.accent, ready, t);
+        // Un marco que se abre con cada kick mientras suena.
+        let pulse = self.pulse();
+        if pulse > 0.02 {
+            ui.painter().rect_stroke(
+                play.rect.expand(2.0 + 4.0 * pulse),
+                36.0 * 0.22 + 2.0,
+                Stroke::new(2.0, t.accent.gamma_multiply(0.7 * pulse)),
+                egui::StrokeKind::Outside,
+            );
+        }
+        if play.on_hover_text("Reproducir o pausar · F5").clicked() {
+            self.toggle_play();
+        }
+
+        let duration = self.player.as_ref().map_or(0.0, Player::duration);
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new(clock(self.time()))
+                .family(theme::mono_bold())
+                .size(17.0)
+                .color(t.text),
+        );
+        ui.label(
+            RichText::new(clock(duration))
+                .monospace()
+                .size(12.0)
+                .color(t.gutter),
+        );
+        ui.add_space(4.0);
+        self.beat_dots(ui);
+        if self.rendering.is_some() {
+            ui.add(egui::Spinner::new().size(14.0).color(t.dim));
+        }
+    }
+
+    /// Cuánto pega el kick ahora mismo, de 0 a 1. En pausa, nada.
+    fn pulse(&self) -> f32 {
+        match &self.state {
+            Some(state) if self.playing() => state.kick,
+            _ => 0.0,
+        }
+    }
+
+    /// Un punto por tiempo del compás; se enciende el que suena. Dice dónde
+    /// va la pieza, no cuánto suena.
+    fn beat_dots(&self, ui: &mut egui::Ui) {
+        let t = self.theme();
+        let (Some(program), Some(state)) = (&self.program, &self.state) else {
+            return;
+        };
+        let beats = program.beats.clamp(1, 8) as usize;
+        let current = (state.cycle.fract() * beats as f64) as usize;
+        let (rect, _) = ui.allocate_exact_size(vec2(11.0 * beats as f32, 20.0), Sense::hover());
+        for i in 0..beats {
+            let c = pos2(rect.left() + 5.5 + 11.0 * i as f32, rect.center().y);
+            let on = i == current && state.time > 0.0;
+            let color = match (on, i) {
+                (true, 0) => t.accent,
+                (true, _) => t.text,
+                (false, _) => t.raised,
+            };
+            let r = if i == 0 { 3.5 } else { 2.5 };
+            if on {
+                ui.painter()
+                    .circle_filled(c, r + 3.0, color.gamma_multiply(0.25));
+            }
+            ui.painter().circle_filled(c, r, color);
+        }
+    }
+
+    fn volume(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme();
+        let Some(player) = &self.player else { return };
+        if let Some(volume) = widgets::volume(ui, player.volume(), t) {
+            player.set_volume(volume);
+        }
+    }
+}

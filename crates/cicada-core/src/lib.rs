@@ -3,6 +3,7 @@
 //! Este crate no sabe nada de audio, archivos ni interfaz.
 
 pub mod ast;
+pub mod chain;
 pub mod diag;
 pub mod import;
 pub mod ir;
@@ -14,11 +15,15 @@ pub mod program;
 pub mod rng;
 pub mod sema;
 pub mod time;
+pub mod visual;
+pub mod words;
 
 pub use ast::Wave;
 pub use diag::Diagnostic;
 pub use ir::Ir;
-pub use program::{Event, EventKind, Program, Section, SectionKind, Sound, Track};
+pub use program::{
+    Effect, Event, EventKind, Fx, Program, Sample, Section, SectionKind, Sound, Style, Tone, Track,
+};
 pub use time::Rational;
 
 /// Compila código CICADA hasta un programa listo para consultar.

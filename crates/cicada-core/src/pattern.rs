@@ -18,19 +18,54 @@ pub struct Slot {
 
 /// Reparte los pasos a lo largo de un ciclo. Los silencios no generan slots.
 pub fn flatten(steps: &[Step]) -> Vec<Slot> {
+    flatten_at(steps, 0)
+}
+
+/// Los pasos del ciclo `cycle`: cada `< >` elige su elemento según el ciclo.
+pub fn flatten_at(steps: &[Step], cycle: usize) -> Vec<Slot> {
     let mut out = Vec::new();
-    sequence(steps, Rational::ZERO, Rational::ONE, &mut out);
+    sequence(steps, Rational::ZERO, Rational::ONE, cycle, &mut out);
     out
 }
 
-fn sequence(steps: &[Step], start: Rational, span: Rational, out: &mut Vec<Slot>) {
+/// Cada cuántos ciclos se repite el patrón entero: el mínimo común múltiplo
+/// de sus `< >`. 1 si no tiene ninguno.
+pub fn period(steps: &[Step]) -> usize {
+    fn lcm(a: usize, b: usize) -> usize {
+        fn gcd(a: usize, b: usize) -> usize {
+            if b == 0 { a } else { gcd(b, a % b) }
+        }
+        a / gcd(a, b) * b
+    }
+    steps.iter().fold(1, |acc, s| {
+        let inner = match s {
+            Step::Atom(_) => 1,
+            Step::Group(inner) => period(inner),
+            Step::Repeat(inner, _) => period(std::slice::from_ref(inner)),
+            // Lo de dentro avanza una vez por vuelta entera de fuera.
+            Step::Alt(options) => (options.len() * period(options)).min(MAX_PERIOD + 1),
+        };
+        lcm(acc, inner).min(MAX_PERIOD + 1)
+    })
+}
+
+/// Lo más largo que puede tardar un patrón en repetirse.
+pub const MAX_PERIOD: usize = 256;
+
+fn sequence(steps: &[Step], start: Rational, span: Rational, cycle: usize, out: &mut Vec<Slot>) {
     let width = span / Rational::int(steps.len() as i64);
     for (i, s) in steps.iter().enumerate() {
-        step(s, start + width * Rational::int(i as i64), width, out);
+        step(
+            s,
+            start + width * Rational::int(i as i64),
+            width,
+            cycle,
+            out,
+        );
     }
 }
 
-fn step(s: &Step, start: Rational, width: Rational, out: &mut Vec<Slot>) {
+fn step(s: &Step, start: Rational, width: Rational, cycle: usize, out: &mut Vec<Slot>) {
     match s {
         Step::Atom(a) if a.value == Atom::Rest => {}
         Step::Atom(a) => out.push(Slot {
@@ -39,12 +74,23 @@ fn step(s: &Step, start: Rational, width: Rational, out: &mut Vec<Slot>) {
             atom: a.value,
             src: a.pos,
         }),
-        Step::Group(inner) => sequence(inner, start, width, out),
+        Step::Group(inner) => sequence(inner, start, width, cycle, out),
         Step::Repeat(inner, n) => {
             let sub = width / Rational::int(*n as i64);
             for k in 0..*n {
-                step(inner, start + sub * Rational::int(k as i64), sub, out);
+                step(
+                    inner,
+                    start + sub * Rational::int(k as i64),
+                    sub,
+                    cycle,
+                    out,
+                );
             }
+        }
+        Step::Alt(options) => {
+            let chosen = &options[cycle % options.len()];
+            // Lo de dentro alterna a su ritmo: `<a <b c>>` es a b a c.
+            step(chosen, start, width, cycle / options.len(), out);
         }
     }
 }

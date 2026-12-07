@@ -13,6 +13,9 @@ pub enum TokKind {
     Colon,
     LBracket,
     RBracket,
+    /// `<` y `>`: un elemento distinto en cada ciclo.
+    LAngle,
+    RAngle,
     Star,
 }
 
@@ -67,13 +70,15 @@ pub fn lex(src: &str) -> (Vec<Line>, Vec<Diagnostic>) {
                 break;
             }
             let kind = match c {
-                '=' | ':' | '[' | ']' | '*' => {
+                '=' | ':' | '[' | ']' | '<' | '>' | '*' => {
                     j += 1;
                     match c {
                         '=' => TokKind::Eq,
                         ':' => TokKind::Colon,
                         '[' => TokKind::LBracket,
                         ']' => TokKind::RBracket,
+                        '<' => TokKind::LAngle,
+                        '>' => TokKind::RAngle,
                         _ => TokKind::Star,
                     }
                 }
@@ -95,7 +100,13 @@ pub fn lex(src: &str) -> (Vec<Line>, Vec<Diagnostic>) {
                     || (c == '-' && chars.get(j + 1).is_some_and(char::is_ascii_digit)) =>
                 {
                     j += usize::from(c == '-');
-                    while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == '.') {
+                    // Un punto solo es decimal si le sigue una cifra: en
+                    // `0...` el número es el trozo 0 y los puntos, silencios.
+                    while j < chars.len()
+                        && (chars[j].is_ascii_digit()
+                            || (chars[j] == '.'
+                                && chars.get(j + 1).is_some_and(char::is_ascii_digit)))
+                    {
                         j += 1;
                     }
                     let text: String = chars[start..j].iter().collect();

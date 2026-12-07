@@ -1,7 +1,17 @@
 /target
+# Ajustes personales del editor.
+/.vscode
+# Audio y vídeo: lo que se exporta y los temas que se importan, que suelen
+# tener derechos de autor. Los sonidos propios del repo van en la excepción.
 *.wav
+*.mp3
+*.m4a
+*.flac
+*.ogg
 *.mp4
 *.png
 !**/samples/*.wav
+!docs/guias/sonidos/*.wav
 !docs/**/*.png
 !crates/cicada-studio/assets/*.png
+/dist

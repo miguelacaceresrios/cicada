@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 
-use cicada_core::Program;
+use cicada_core::{Diagnostic, Program};
 
 /// Una pieza cargada, con el texto de todos los archivos que intervinieron.
 pub struct Piece {
@@ -16,7 +16,8 @@ pub struct Piece {
     pub program: Program,
 }
 
-/// Compila `path` resolviendo los `import` contra su carpeta.
+/// Compila `path` resolviendo los `import` contra su carpeta y comprueba que
+/// sus samples existen.
 ///
 /// Devuelve los errores ya formateados y listos para imprimir: cada uno sabe
 /// en qué archivo está, aunque sea uno importado.
@@ -30,7 +31,7 @@ pub fn load(path: &Path) -> Result<Piece, Vec<String>> {
             )]);
         }
     };
-    let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let base = path.parent().unwrap_or(Path::new("."));
     // Se guarda lo leído para poder enseñar la línea del error después.
     let seen = RefCell::new(HashMap::new());
 
@@ -41,6 +42,15 @@ pub fn load(path: &Path) -> Result<Piece, Vec<String>> {
         seen.borrow_mut().insert(import.to_string(), text.clone());
         Ok(text)
     });
+    // Un sample que falta se avisa aquí, con su línea, y no al renderizar.
+    let result = result.and_then(|program| {
+        let missing = cicada_audio::check_samples(&program, base);
+        if missing.is_empty() {
+            Ok(program)
+        } else {
+            Err(missing)
+        }
+    });
 
     match result {
         Ok(program) => Ok(Piece { source, program }),
@@ -49,16 +59,37 @@ pub fn load(path: &Path) -> Result<Piece, Vec<String>> {
             let main = path.display().to_string();
             Err(diags
                 .iter()
-                .map(|d| match &d.file {
-                    // El error está dentro de una paleta: se muestra con su
-                    // texto, no con el del archivo que la importa.
-                    Some(file) => {
-                        let text = seen.get(file).map(String::as_str).unwrap_or("");
-                        d.render(&base.join(file).display().to_string(), text)
-                    }
-                    None => d.render(&main, &source),
-                })
+                .map(|d| render(d, &main, &source, base, &seen))
                 .collect())
         }
+    }
+}
+
+/// Compila `source` como si estuviera escrito en `path`: sus `import` se
+/// buscan junto a él. Sirve para variantes de una pieza ya cargada; devuelve
+/// el primer error.
+pub fn compile_beside(path: &Path, source: &str) -> Result<Program, String> {
+    let base = path.parent().unwrap_or(Path::new("."));
+    cicada_core::compile_with(source, &mut |import| {
+        let full = base.join(import);
+        std::fs::read_to_string(&full).map_err(|e| format!("{}: {e}", full.display()))
+    })
+    .map_err(|diags| diags[0].message.clone())
+}
+
+/// Un error con su línea de código, sacada del archivo donde está.
+fn render(
+    d: &Diagnostic,
+    main: &str,
+    source: &str,
+    base: &Path,
+    seen: &HashMap<String, String>,
+) -> String {
+    match &d.file {
+        Some(file) => {
+            let text = seen.get(file).map(String::as_str).unwrap_or("");
+            d.render(&base.join(file).display().to_string(), text)
+        }
+        None => d.render(main, source),
     }
 }

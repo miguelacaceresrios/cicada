@@ -249,6 +249,24 @@ lead C4 reverb 0.5
 }
 
 #[test]
+fn an_unknown_modifier_lists_every_modifier() {
+    use cicada_core::parser::{FX_MODIFIERS, SAMPLE_MODIFIERS, TONE_MODIFIERS, VOICE_MODIFIERS};
+    let err = compile("bajo = synth saw gian 0.5\nbajo C1\n").unwrap_err();
+    assert_eq!(err[0].message, "se esperaba un modificador");
+    let help = err[0].help.as_deref().unwrap();
+    for name in [
+        VOICE_MODIFIERS,
+        TONE_MODIFIERS,
+        FX_MODIFIERS,
+        SAMPLE_MODIFIERS,
+    ]
+    .concat()
+    {
+        assert!(help.contains(name), "falta `{name}` en: {help}");
+    }
+}
+
+#[test]
 fn fx_ranges_are_checked() {
     assert_eq!(
         errors("l = synth saw lpf 10"),
@@ -417,4 +435,44 @@ kick x...",
     )
     .unwrap();
     assert!(!a.sounds_like(&b));
+}
+
+#[test]
+fn crush_and_pump_belong_to_the_track() {
+    let p = compile("pad = synth saw crush 0.4 pump 0.8\npad C3\n").unwrap();
+    assert_eq!((p.tracks[0].fx.crush, p.tracks[0].fx.pump), (0.4, 0.8));
+    let line = compile("pad = synth saw\npad C3 pump 0.5\n").unwrap_err();
+    assert_eq!(
+        line[0].message,
+        "`pump` se aplica a toda la pista, no a una línea"
+    );
+    let range = compile("pad = synth saw crush 2\npad C3\n").unwrap_err();
+    assert_eq!(range[0].message, "`crush` debe estar entre 0 y 1");
+}
+
+#[test]
+fn typos_get_a_suggestion() {
+    let help = |src: &str| {
+        compile(src).unwrap_err()[0]
+            .help
+            .clone()
+            .unwrap_or_default()
+    };
+    let cases = [
+        ("b = synth saww\nb C1\n", "¿Quisiste decir `saw`?"),
+        ("b = synth saw gian 0.5\nb C1\n", "¿Quisiste decir `gain`?"),
+        ("b = synht saw\nb C1\n", "¿Quisiste decir `synth`?"),
+        ("k = kick hardstile\nk x\n", "¿Quisiste decir `hardstyle`?"),
+        ("kcik x...\n", "¿Quisiste decir `kick`?"),
+        ("bmp 200\nkick x...\n", "¿Quisiste decir `bpm`?"),
+        ("ver kick ondaa\n", "¿Quisiste decir `onda`?"),
+        ("ver kick onda rjo\n", "¿Quisiste decir `rojo`?"),
+        ("bajo = synth saw\nbjao C1\n", "¿Quisiste decir `bajo`?"),
+    ];
+    for (src, expected) in cases {
+        let got = help(src);
+        assert!(got.starts_with(expected), "{src:?}: {got}");
+    }
+    // Lo que no se parece a nada no inventa una sugerencia.
+    assert!(!help("zzzz x...\n").contains("Quisiste"));
 }

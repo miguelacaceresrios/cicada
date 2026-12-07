@@ -12,7 +12,7 @@ texto ─► lexer ─► parser ─► AST ─► sema ─► Program ─► qu
 | Parser | `core/parser.rs` | tokens → AST | sintaxis, grupos sin cerrar, `*` mal aplicado |
 | Análisis | `core/sema.rs` | AST → `Program` | pistas sin sonido, golpes en un synth, rangos |
 | Patrones | `core/pattern.rs`, `core/program.rs` | `Program` + rango → `Vec<Event>` | nada: son funciones puras |
-| Audio | `audio/engine.rs`, `audio/voice.rs` | eventos → muestras | samples ilegibles, dispositivo |
+| Audio | `audio/engine.rs`, `audio/voice.rs`, `audio/decode.rs` | eventos → muestras | samples ilegibles o tramos fuera del archivo, dispositivo |
 
 Todos los errores anteriores al audio llevan línea y columna, porque
 `cicada check` es la primera interfaz del usuario.
@@ -32,13 +32,33 @@ concatenarlas (hay un test que lo comprueba). Por eso el mismo código sirve
 para tres casos:
 
 - **Render offline**: se consulta toda la pieza de una vez.
-- **Tiempo real**: en la 0.1 también se consulta entera antes de abrir el
-  stream. En la 0.3 se consultarán ventanas cortas por delante del cursor.
-- **Live coding (0.3)**: se sustituye el `Program` entre dos consultas y el
-  audio no se corta.
+- **Tiempo real**: `play` y Studio también la consultan entera y renderizan
+  antes de sonar; un minuto de música tarda menos de un segundo.
+- **Recarga en caliente**: Studio renderiza la versión nueva en otro hilo y
+  cambia el búfer sin mover la posición, así que el audio no se corta.
 
-La aleatoriedad (`?`) es un hash de `(seed, pista, ciclo, capa, paso)`, no un
+La aleatoriedad (`?`) es un hash de `(seed, pista, ciclo, paso)`, no un
 generador secuencial, así que tampoco depende del orden de las consultas.
+La capa no entra a propósito: añadir una pista a una sección no cambia el
+azar de las demás.
+
+## Samples
+
+`audio/decode.rs` lee wav, mp3, flac, ogg y m4a con symphonia (Rust puro,
+solo esos formatos) y lo deja en estéreo, o en mono si el archivo lo es, a la
+frecuencia de la salida. Un tema entero decodificado ocupa decenas de megas
+y Studio renderiza con cada cambio que se oye, así que lo leído se guarda en
+memoria (los ocho últimos archivos) mientras no cambien su fecha ni su
+tamaño. `check_samples` no decodifica: solo abre la cabecera, que basta para
+saber si se puede leer y cuánto dura.
+
+Un golpe de sample es una voz que lee un tramo del archivo a una velocidad:
+`velocidad` × `bpm de la pieza / bpm del sample` × la nota, con
+interpolación lineal. Un trozo es el mismo tramo partido en partes iguales.
+Al entrar una voz de sample, las anteriores de su pista se apagan en 4 ms:
+así trabaja un sampler, y un tema troceado no amontona voces. Un archivo
+mono pasa por el mismo `pan` que los sintetizadores; uno estéreo conserva
+su imagen y `pan` lo inclina.
 
 ## CICADA IR
 
@@ -128,9 +148,11 @@ Program + audio ─► Timeline ─► FrameState(t) ─► shader (wgpu) ─►
 
 | Pieza | Módulo | Qué hace |
 | --- | --- | --- |
-| Línea de tiempo | `visual/timeline.rs` | Traduce la IR a señales continuas para cualquier `t`: impulsos por rol, energía suavizada, escena y fundido, destellos, nivel del audio, pasos activos. Es pura y se testea sin GPU. |
-| GPU | `visual/gpu.rs`, `visual/shader.wgsl` | Un shader a pantalla completa, renderizado sin ventana y copiado a memoria. |
-| Overlay | `visual/overlay.rs` | El código con resaltado de sintaxis y los pasos que suenan iluminados, el HUD y la cabecera de título. Se compone en CPU con `fontdue`. |
+| Línea de tiempo | `visual/timeline.rs` | Traduce la IR a señales continuas para cualquier `t`: impulsos por rol y por pista, energía suavizada, fondo y fundido, destellos, nivel del audio, pasos activos y lo que dibuja cada pista. Es pura y se testea sin GPU. |
+| Cadenas | `visual/chain.rs` | Convierte cada `visual drop:` en una función WGSL, como Hydra con GLSL: las transformaciones de coordenadas al revés, la fuente y después color y mezclas. Los números fijos van escritos; patrones y pistas, en casillas que la línea de tiempo rellena en cada frame. El shader de cada pieza es el base más estas funciones, y se rehace solo si cambian. |
+| Formas | `visual/look.rs` | Resuelve qué dibuja cada pista y qué fondo tiene cada sección: lo que diga `ver` y, donde no diga nada, lo que toca según el sonido. |
+| GPU | `visual/gpu.rs`, `visual/shader.wgsl` | Tres pasadas a pantalla completa, sin ventana: la **escena** (fondo y formas, una vez por píxel, en `Rgba16Float` para no recortar el brillo), el **brillo** a un cuarto de resolución, y la **final** (cortes, aberración, resplandor, chispas, viñeta y tono). Después se copia a memoria. |
+| Overlay | `visual/overlay.rs` | El código con resaltado de sintaxis y los pasos que suenan iluminados, el HUD, la cabecera de título y las palabras de `texto`. Se compone en CPU con `fontdue`. |
 | Vídeo | `visual/video.rs` | Manda los frames por una tubería a FFmpeg (H.264 + AAC). |
 
 Cada frame `f` se calcula en `t = f / fps` directamente a partir de la IR, así
@@ -139,16 +161,16 @@ visuales combinan tres capas:
 
 | Capa | Fuente | Uso |
 | --- | --- | --- |
-| Impulsos | golpes de cada rol (kick, snare, hat, notas) | zoom y aberración con el kick, glitch con el snare, chispas con el hat |
+| Impulsos | golpes de cada pista | lo que dibuja según `ver`: ondas, anillos, espirales, plasma y mandalas en el shader; zoom, cortes, chispas, caleidoscopio y líquido como efectos de toda la imagen; palabras en el overlay |
 | Energía | `energy` de la sección y nivel RMS del audio (media de 0,3 s) | velocidad, intensidad y brillo general |
-| Estructura | `kind` de la sección | escena propia con fundido de 0,4 s: túnel (intro), rejilla (build), rayos (drop), niebla (break) |
+| Estructura | `ver` de la sección, o su `kind` | fondo con fundido de 0,4 s: el que diga `ver` o, si no, uno de la lista de su tipo elegido con la semilla de la pieza (`look.rs`); paleta de la pieza; cámara nueva cada 4 ciclos |
 
 El rol de una pista sale de su sonido (`kick`, `snare`, `hat`, `synth`). Para
 los samples se deduce del nombre de la pista.
 
 Cada evento lleva la posición en el código del paso que lo generó (`src` en
-la IR). Así el overlay ilumina exactamente el carácter que está sonando. El
-editor de la 0.4 usará la misma información.
+la IR). Así el overlay ilumina exactamente el carácter que está sonando, y
+el editor de Studio, igual.
 
 ### Fotosensibilidad
 
@@ -198,24 +220,50 @@ Lo que había detrás:
 - **Dibujar y codificar en paralelo.** Antes, la GPU esperaba a que FFmpeg
   tragara cada frame.
 
+Cada fondo cuesta distinto. A 1080p con el código en pantalla, en el drop
+de `examples/hakken.cicada`:
+
+| Fondo | Una pasada | Tres pasadas |
+| --- | --- | --- |
+| `tunel` | 116 fps | 98 fps |
+| `rejilla` | 109 fps | 107 fps |
+| `rayos` | 55 fps | 97 fps |
+| `niebla` | 48 fps | 87 fps |
+| `fractal` | 82 fps | 97 fps |
+| `hiperespacio` | 9,5 fps | 29 fps |
+| `flor` | 49 fps | 78 fps |
+| `portal` | 68 fps | 95 fps |
+
+Con una sola pasada, la aberración cromática calculaba la escena tres veces
+por píxel (seis durante un fundido). Al pintarla una vez y leerla después,
+los fondos pesados ganan entre 1,4 y 3 veces; el más simple pierde un poco
+por las pasadas extra. A partir de 60 fps exportar va más rápido que el
+tiempo real.
+
 Para repetir las medidas:
 
 ```sh
 cargo test -p cicada-visual --release --test bench -- --ignored --nocapture
 ```
 
+Para ver todos los fondos y formas de un vistazo, por ejemplo tras tocar el
+shader: `cicada gallery pieza.cicada`.
+
 ## Repositorio
 
 ```text
 cicada/
 ├── crates/
-│   ├── cicada-core/    # lenguaje, patrones e IR; solo depende de serde
+│   ├── cicada-core/    # lenguaje, patrones, visuales escritas (`ver`) e IR; solo depende de serde
 │   ├── cicada-audio/   # voces, motor, WAV (hound), tiempo real (cpal, opcional)
-│   ├── cicada-visual/  # línea de tiempo, shader wgpu, overlay y vídeo
-│   ├── cicada-cli/     # check · render · play · video · frame · ir
-│   └── cicada-studio/  # app de escritorio (egui): editor, vista previa, exportación
-├── examples/           # piezas de ejemplo; también se usan en los tests
+│   ├── cicada-visual/  # línea de tiempo, formas, shader wgpu, overlay y vídeo
+│   ├── cicada-cli/     # check · render · play · video · frame · gallery · ir
+│   └── cicada-studio/  # app de escritorio (egui): editor, vista previa, temas, exportación
+├── examples/           # música: hakken, first y un mini disco con su paleta
 └── docs/
+    ├── guias/          # ocho guías paso a paso, en Markdown
+    ├── LANGUAGE.md     # referencia del lenguaje
+    └── ARCHITECTURE.md # este documento
 ```
 
 `cicada-core` no depende de audio, de E/S ni de ninguna UI. Así es fácil de
@@ -235,8 +283,96 @@ cada frame: t = Player.position() ─► FrameState ─► vista previa + pasos 
 ```
 
 Si el código nuevo tiene errores, sigue sonando la última versión válida.
+Editar solo líneas `ver` no vuelve a renderizar el audio: `sounds_like`
+compara lo que suena y deja fuera las visuales.
+
+- **Módulos**: `app.rs` tiene el estado, la compilación y el bucle;
+  `app/files.rs` los documentos y las pestañas, `app/session.rs` la sesión,
+  `app/panels.rs` la barra, `app/windows.rs` las ventanas, `app/learn.rs`
+  las guías, `app/importing.rs` el diálogo de importar, `app/linking.rs` el
+  de traer un tema desde un enlace, `app/updates.rs` el aviso de versión
+  nueva y `app/tracks.rs` las filas de pistas. Fuera de `app/`, lo que no
+  dibuja: `import.rs` (tempo y la línea que se escribe), `link.rs`
+  (yt-dlp), `update.rs` (GitHub), `gain.rs` (el `gain` que escribe un
+  fader) y `guide.rs`.
+- **Pestañas**: el documento activo vive en los campos de `Studio` y los
+  demás esperan en `tabs`; cambiar es guardar uno y traer otro, así que el
+  resto del código solo conoce «la pieza». Las pruebas de las guías son
+  pestañas que no piden guardar y buscan sus samples en
+  `Documentos\CICADA\guias`.
+- **Guías**: `guide.rs` lee el Markdown de `docs/guias/`, incluido en el
+  ejecutable. «Probar» abre el ejemplo en la pestaña de pruebas y lo hace
+  sonar en cuanto compila (`autoplay`).
+- **Importar**: el archivo se decodifica en otro hilo. «Escuchar tramo»
+  cambia por un momento el búfer del reproductor por el del tramo (ya
+  acelerado si se dio el tempo) y al terminar devuelve el de la pieza a su
+  posición. Al aceptar, `import.rs` escribe la declaración y una línea que
+  lo toca al final de la sección donde está la reproducción.
+- **Instalador**: `installer/cicada.iss` (Inno Setup 6.7 o posterior),
+  generado por `installer/build.ps1` con la versión de `Cargo.toml`. Instala
+  por usuario en `%LOCALAPPDATA%\Programs\CICADA`, la misma carpeta del
+  instalador anterior, y borra la entrada que aquel dejaba en Configuración
+  → Aplicaciones. Su `AppId` no debe cambiar nunca: es lo que reconoce una
+  instalación anterior para instalarse encima. Es una sola ventana (qué es
+  CICADA, las opciones e Instalar) y el final, sin imágenes: el aspecto
+  (título fino con una raya de color, colores de Studio, barra de título del
+  color del fondo y sin icono) está en su `[Code]`, y vale también para el
+  desinstalador.
+- **Actualizaciones**: `update.rs` pide a la API de GitHub la última versión
+  de `miguelacaceresrios/cicada`, en segundo plano al abrir. Si es más nueva y
+  trae `cicada-setup-*.exe`, Studio lo ofrece; al aceptar, lo descarga a la
+  carpeta temporal y lo lanza con `/SILENT /CLOSEAPPLICATIONS /update=1`, que
+  cierra Studio, instala sin preguntas y lo vuelve a abrir. Lo que no se
+  había guardado vuelve con la sesión. Sin conexión o sin versiones
+  publicadas no dice nada.
+- **Silenciar y solo**: el render de la vista previa quita las capas de las
+  pistas que no se oyen (`jobs::render_preview`); las visuales y la
+  exportación usan la pieza entera.
+- **Repetir**: el reproductor recibe el tramo de la sección
+  (`Player::set_loop`) y el hilo de audio vuelve a su principio sin perder
+  ni una muestra. Ctrl+L repite la que suena.
+- **Faders y medidores**: el fader no tiene estado propio; escribe el `gain`
+  en la línea de la declaración (`gain::set_gain`) y la pieza se recompila
+  como si se hubiera tecleado. La línea se fija al empezar a arrastrar, con
+  el texto recién compilado. Los medidores salen del mismo render de la
+  vista previa: `render_measured` guarda el pico de cada pista (lo que manda
+  al master, con sus ecos) 50 veces por segundo, contra el limitador.
+- **Tempo de un audio**: `import::detect_bpm` busca cada cuánto vuelven
+  los aumentos de energía (autocorrelación) entre 70 y 180 bpm, y dobla el
+  resultado cuando lo que encontró es el compás.
+- **Disposición**: no usa los paneles de egui. `layout` reparte la ventana a
+  mano, en mosaico con huecos de 12 px: barra de tres islas, editor a la
+  izquierda y, a la derecha, visuales, secciones, *info* y pistas. Las
+  piezas (ventana con título en el borde, isla, iconos, volumen) están en
+  `studio/widgets.rs`, dibujadas con el `Painter`; los widgets de serie
+  solo quedan en menús y diálogos. Nada se monta sobre nada en ventanas
+  pequeñas: si las islas de la barra no caben, sus botones se quedan en el
+  icono; las filas de pistas sueltan, por este orden, el mapa de secciones,
+  el patrón y el fader; *info* suelta los colores del tema.
+- **Fondo**: cada frame de la vista previa se reduce a 48×27 y se suaviza
+  (`widgets::blurred`); estirado detrás de las ventanas, con un velo del
+  color del tema, hace de fondo de escritorio.
+- **Temas**: Noche, Lavanda, Rosa, Neón, Clásico, Ácido y Rotterdam, en
+  `studio/theme.rs`. Cambian la interfaz y el resaltado del código; el vídeo
+  no.
+- **Lo que recuerda**: el tema, las guías terminadas, la ventana y el
+  reparto entre editor y vista previa, con la persistencia de eframe en
+  `%LOCALAPPDATA%\CICADA\studio.ron`. Las pestañas y lo que no se ha
+  guardado van aparte, en `sesion.json` (`app/session.rs`): se escribe cada
+  pocos segundos y al cerrar, así que cerrar Studio no pregunta y no pierde
+  nada.
+- **Primera vez**: abre `Documentos\CICADA\ejemplos\hakken.cicada`. Si
+  falta, se crea desde una copia incluida en el ejecutable.
+
 `CICADA_STUDIO_SCREENSHOT="captura.png@47"` abre la app, salta al segundo 47,
-guarda una captura y cierra; así se generó `docs/studio.png`.
+guarda una captura y cierra; así se generó `docs/studio.png` (con
+`examples/hakken.cicada` en el segundo 24,5). Las capturas arrancan siempre
+con el estado limpio, no tocan lo que Studio recuerda e ignoran el ratón,
+para que no salgan ayudas emergentes;
+`CICADA_STUDIO_TEMA="Lavanda"` elige el tema de la captura,
+`CICADA_STUDIO_GUIA="8:4"` abre el paso 4 de la guía 8 (`todas`, el
+catálogo), `CICADA_STUDIO_PROBAR=1` pulsa «probar» y
+`CICADA_STUDIO_IMPORTAR="tema.mp3"` abre el diálogo de importar.
 
 ## Tests
 
@@ -244,6 +380,8 @@ guarda una captura y cierra; así se generó `docs/studio.png`.
 | --- | --- |
 | Fracciones, notas, lexer y aplanado de patrones | tests unitarios en cada módulo |
 | Lenguaje completo y errores con su posición | `core/tests/language.rs` |
+| Paletas: rutas relativas, errores en su archivo, imports compartidos | `core/tests/imports.rs` |
+| `ver`: formas, colores, prioridades y errores | `core/tests/visuals.rs` |
 | Consulta por partes = consulta entera | `query_is_the_union_of_its_parts` |
 | Mismo código ⇒ mismas muestras | `audio/tests/render.rs` |
 | El pico real nunca pasa del techo | `master_never_exceeds_the_true_peak_ceiling` |
@@ -255,7 +393,15 @@ guarda una captura y cierra; así se generó `docs/studio.png`.
 | El ruido no depende de la frecuencia de muestreo | `noise_does_not_depend_on_the_sample_rate` |
 | Añadir una pista no altera el azar de las demás | `randomness_ignores_the_other_tracks` |
 | Una pieza imposible se rechaza, no revienta | `absurd_pieces_are_rejected_not_rendered` |
-| Impulsos, fundidos y pasos activos | `visual/timeline.rs` |
+| Impulsos, fundidos, pasos activos y lo que dibuja cada pista | `visual/timeline.rs` |
+| `visual drop:`: valores, prioridades y errores | `core/tests/chains.rs` |
+| Samples: tramo, trozos, notas y errores | `core/tests/samples.rs` |
+| Un trozo suena solo en su parte; `bpm` ajusta el tempo; un golpe corta al anterior | `audio/tests/samples.rs` |
+| Importar: nombres de pista, la declaración y dónde va cada línea | `studio/import.rs` |
+| El tempo sale de los golpes, también con un golpe fuerte y uno flojo | `the_tempo_comes_from_the_hits` |
+| Versiones: comparar números y leer la respuesta de GitHub | `studio/update.rs` |
+| Cada ejemplo de cada guía compila y tiene sus samples | `every_example_plays` |
+| El shader compila sin GPU (naga), con cada fuente y cada paso | `every_source_and_step_compiles` |
 
 El determinismo está garantizado en una misma plataforma. Entre sistemas
 operativos, `sin`, `exp` y `tanh` de la librería estándar pueden diferir en
