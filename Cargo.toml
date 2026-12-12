@@ -25,3 +25,22 @@ pollster = "1"
 bytemuck = { version = "1", features = ["derive"] }
 fontdue = "0.9"
 png = "0.18"
+
+# El motor de audio, optimizado también en desarrollo: los tests que
+# renderizan los ejemplos tardan segundos en vez de minutos. Sin fast-math,
+# el sonido es el mismo.
+[profile.dev.package.cicada-audio]
+opt-level = 3
+
+[profile.dev.package.cicada-core]
+opt-level = 3
+
+# Lo que va en el instalador (installer/build.ps1): ejecutables un 10 %
+# más pequeños, sin símbolos y optimizando el programa entero. Tarda varios
+# minutos, por eso no es el `--release` de todos los días. `panic` sigue en
+# `unwind`: Studio atrapa los fallos de un render sin cerrarse.
+[profile.dist]
+inherits = "release"
+strip = true
+lto = "fat"
+codegen-units = 1

@@ -200,15 +200,45 @@ impl Studio {
             {
                 self.new_file();
             }
+            ui.menu_button("Nueva desde plantilla", |ui| {
+                for template in crate::templates::TEMPLATES {
+                    if ui
+                        .add(item(template.name))
+                        .on_hover_text(template.hint)
+                        .clicked()
+                    {
+                        self.new_file_with(template.code);
+                    }
+                }
+            });
             if ui.add(item("Abrir…").shortcut_text("Ctrl+O")).clicked() {
                 self.open_dialog();
             }
             if ui.add(item("Guardar").shortcut_text("Ctrl+S")).clicked() {
                 self.save_file();
             }
+            if ui
+                .add_enabled(self.path.is_some(), item("Versiones anteriores…"))
+                .on_hover_text("Una copia al guardar y otra cada 5 minutos mientras editas")
+                .on_disabled_hover_text("Guarda la pieza para empezar a llevar sus versiones")
+                .clicked()
+            {
+                self.history = self.path.as_deref().map(crate::history::list);
+            }
             ui.separator();
             if ui.add(item("Buscar actualizaciones")).clicked() {
                 self.check_updates(true);
+            }
+            if ui
+                .add(item("Copiar informe"))
+                .on_hover_text("Copia la versión, el equipo y los últimos errores, para contar un fallo. No se envía nada.")
+                .clicked()
+            {
+                let gpu = self.vis.as_ref().map(|v| v.adapter_name().to_string());
+                let report =
+                    crate::report::build(gpu.as_deref(), &self.errors, self.crash.as_deref());
+                ui.ctx().copy_text(report);
+                self.info("Informe copiado: pégalo donde nos escribas");
             }
             ui.label(
                 RichText::new(format!("CICADA {}", crate::update::CURRENT))
@@ -239,12 +269,17 @@ impl Studio {
                 {
                     self.export_wav(ctx);
                 }
-                if ui
-                    .add(egui::Button::new("Vídeo con visuales").shortcut_text("MP4"))
-                    .clicked()
-                {
-                    self.export_video(ctx);
+                ui.separator();
+                for format in VIDEO_FORMATS {
+                    if ui
+                        .add(egui::Button::new(format.label).shortcut_text(format.hint))
+                        .clicked()
+                    {
+                        self.export_video(ctx, format);
+                    }
                 }
+                ui.separator();
+                ui.checkbox(&mut self.export_code, "Con el código en pantalla");
             };
             widgets::bar_button(
                 ui,
@@ -274,6 +309,14 @@ impl Studio {
                 .clicked()
             {
                 self.open_link(None);
+            }
+            ui.separator();
+            if ui
+                .add(egui::Button::new("Biblioteca de sonidos…"))
+                .on_hover_text("Kicks, bajos y leads listos: pruébalos y añádelos con un clic")
+                .clicked()
+            {
+                self.library_open = true;
             }
         };
         widgets::bar_button(
@@ -318,6 +361,33 @@ impl Studio {
                     self.theme = i;
                     theme::apply(ctx, theme);
                 }
+            }
+            ui.separator();
+            ui.label(
+                RichText::new("Tamaño de la interfaz")
+                    .size(11.5)
+                    .color(t.dim),
+            );
+            ui.horizontal(|ui| {
+                for (zoom, label) in UI_ZOOMS {
+                    if ui
+                        .selectable_label((self.ui_zoom - zoom).abs() < 0.01, label)
+                        .clicked()
+                    {
+                        self.ui_zoom = zoom;
+                        ctx.set_zoom_factor(zoom);
+                    }
+                }
+            });
+            if ui
+                .checkbox(&mut self.calm, "Visuales calmados")
+                .on_hover_text(
+                    "Sin destellos ni cortes y con la cámara suave, en la vista previa. \
+                     El vídeo exportado no cambia (ya limita los destellos a 3 por segundo).",
+                )
+                .changed()
+            {
+                self.drawn = None;
             }
         };
         widgets::bar_button(

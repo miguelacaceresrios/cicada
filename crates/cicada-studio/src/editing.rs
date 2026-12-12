@@ -430,6 +430,77 @@ pub fn word_at(text: &str, at: usize) -> Option<(&'static words::Word, bool)> {
     words::lookup(&text[start..end]).map(|w| (w, false))
 }
 
+/// Lo que el autocompletado ofrece con el cursor en `caret`: dónde empieza
+/// la palabra a medias y las palabras que la terminan, del lenguaje o
+/// nombres de pista declarados en la pieza. Nada si la palabra tiene menos
+/// de dos letras, si el cursor está en medio de una palabra o si está en un
+/// comentario o entre comillas.
+pub fn completions(text: &str, caret: usize) -> Option<(usize, Vec<String>)> {
+    const MAX: usize = 8;
+    let b = byte(text, caret);
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    if text[b..].chars().next().is_some_and(is_word) {
+        return None;
+    }
+    let start = text[..b]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_word(*c))
+        .last()
+        .map_or(b, |(i, _)| i);
+    let prefix = &text[start..b];
+    if prefix.chars().count() < 2 || prefix.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let line = &text[text[..start].rfind('\n').map_or(0, |i| i + 1)..start];
+    if line.contains('#') || line.matches('"').count() % 2 == 1 {
+        return None;
+    }
+    let lower = prefix.to_lowercase();
+    let fits = |w: &str| w.to_lowercase().starts_with(&lower) && w != prefix;
+    // Primero las pistas de la pieza, que son lo que más se escribe.
+    let mut items: Vec<String> = Vec::new();
+    for name in declared(text) {
+        if fits(name) && !items.iter().any(|i| i == name) {
+            items.push(name.to_string());
+        }
+    }
+    let mut known: Vec<&str> = words::WORDS
+        .iter()
+        .map(|w| w.word)
+        .filter(|w| fits(w))
+        .collect();
+    known.sort_by_key(|w| (w.chars().count(), *w));
+    for w in known {
+        if !items.iter().any(|i| i == w) {
+            items.push(w.to_string());
+        }
+    }
+    items.truncate(MAX);
+    (!items.is_empty()).then(|| (chars(text, start), items))
+}
+
+/// Los nombres de pista declarados: lo que va antes del `=` en
+/// `bass = synth saw`.
+fn declared(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter_map(|line| {
+        let (name, _) = line.split_once('=')?;
+        let name = name.trim();
+        (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(name)
+    })
+}
+
+/// Cambia la palabra a medias, de `start` al cursor, por `word`.
+pub fn complete(text: &str, start: usize, caret: usize, word: &str) -> Edit {
+    let (a, b) = (byte(text, start), byte(text, caret));
+    let text = format!("{}{word}{}", &text[..a], &text[b..]);
+    let at = start + word.chars().count();
+    Edit {
+        text,
+        selection: (at, at),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +663,32 @@ mod tests {
         assert_eq!(word("bajo C|1"), None);
         assert_eq!(word("# un co|mentario con lpf"), None);
         assert_eq!(word("t = sample \"sonidos/ga|in.wav\""), None);
+    }
+
+    #[test]
+    fn completion_offers_words_and_track_names() {
+        let (text, (caret, _)) = at("bassline = synth saw\nintro 4:\n  ba|");
+        let (start, items) = completions(&text, caret).unwrap();
+        assert_eq!(start, caret - 2);
+        assert_eq!(items[0], "bassline");
+        let edit = complete(&text, start, caret, &items[0]);
+        assert!(edit.text.ends_with("  bassline"));
+        assert_eq!(
+            edit.selection,
+            (edit.text.chars().count(), edit.text.chars().count())
+        );
+
+        let (text, (caret, _)) = at("x = synth sa|");
+        assert!(
+            completions(&text, caret)
+                .unwrap()
+                .1
+                .contains(&"saw".to_string())
+        );
+        // Una letra sola, un comentario, entre comillas o a mitad de palabra: nada.
+        for marked in ["s|", "# sa|", "title \"sa|", "s|aw", "sa|w"] {
+            let (text, (caret, _)) = at(marked);
+            assert!(completions(&text, caret).is_none(), "{marked}");
+        }
     }
 }

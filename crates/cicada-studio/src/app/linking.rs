@@ -140,6 +140,11 @@ fn start(linking: &mut Linking) {
         let set = |s| *stage.lock().expect("estado de la descarga") = s;
         let result = (|| {
             let ytdlp = match link::find_ytdlp() {
+                // Al mes se renueva; si no se puede, sirve la de antes.
+                Some(path) if link::stale(&path) => {
+                    set("poniendo yt-dlp al día…");
+                    link::fetch_ytdlp().unwrap_or(path)
+                }
                 Some(path) => path,
                 None => {
                     set("preparando yt-dlp, solo la primera vez…");

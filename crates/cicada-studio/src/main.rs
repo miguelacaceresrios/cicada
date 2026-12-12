@@ -8,10 +8,14 @@ mod editing;
 mod editor;
 mod gain;
 mod guide;
+mod history;
 mod import;
 mod jobs;
 mod link;
+mod report;
 mod screenshot;
+mod sounds;
+mod templates;
 mod theme;
 mod update;
 mod widgets;
@@ -133,6 +137,9 @@ fn main() -> eframe::Result {
             height,
         });
     let screenshot = screenshot::Screenshot::from_env();
+    if screenshot.is_none() {
+        report::install_panic_hook();
+    }
     // Lo que Studio recuerda (la última pieza, la ventana, el ancho del
     // editor) va donde el desinstalador lo encuentra. Las capturas arrancan
     // siempre desde cero, como la primera vez, sin tocarlo.
@@ -162,6 +169,7 @@ fn main() -> eframe::Result {
             theme::install_fonts(&cc.egui_ctx);
             let studio = app::Studio::new(cc.storage, file, screenshot);
             theme::apply(&cc.egui_ctx, studio.theme());
+            cc.egui_ctx.set_zoom_factor(studio.ui_zoom);
             Ok(Box::new(studio))
         }),
     )

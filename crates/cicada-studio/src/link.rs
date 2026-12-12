@@ -2,12 +2,21 @@
 //!
 //! yt-dlp es un solo ejecutable: si no está, Studio lo descarga una vez a
 //! `%LOCALAPPDATA%\CICADA\bin` y lo usa desde ahí. Sin instalador.
+//!
+//! Lo que se baja se comprueba con las sumas SHA-256 que publica yt-dlp en
+//! cada versión, y se ejecuta sin leer configuraciones del equipo ni correr
+//! comandos tras descargar: solo baja audio.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const YTDLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+const RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/";
+/// Las páginas cambian y yt-dlp se pone al día a menudo: la copia de Studio
+/// se renueva cuando tiene un mes.
+const REFRESH: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+/// Ni un audio de horas ni algo que no es audio llenan el disco.
+const MAX_SIZE: &str = "300M";
 
 /// Lo que parece un enlace: `http(s)://` y algo detrás.
 pub fn is_link(text: &str) -> bool {
@@ -52,11 +61,38 @@ pub fn find_ytdlp() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Descarga yt-dlp a la carpeta de Studio. Devuelve dónde quedó.
+/// Si la copia de Studio tiene más de un mes y conviene renovarla.
+pub fn stale(path: &Path) -> bool {
+    own_copy().as_deref() == Some(path)
+        && std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > REFRESH)
+}
+
+/// La suma de `name` en un `SHA2-256SUMS`: líneas «suma  nombre».
+fn sum_for<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
+    sums.lines().find_map(|line| {
+        let (sum, file) = line.split_once(char::is_whitespace)?;
+        (file.trim().trim_start_matches('*') == name && sum.len() == 64).then_some(sum)
+    })
+}
+
+/// Descarga yt-dlp a la carpeta de Studio y lo comprueba. Devuelve dónde
+/// quedó. Si no coincide con la suma publicada, no se queda.
 pub fn fetch_ytdlp() -> Result<PathBuf, String> {
     let path = own_copy().ok_or("no se encontró la carpeta de datos de Windows")?;
     std::fs::create_dir_all(path.parent().expect("tiene carpeta")).map_err(|e| e.to_string())?;
-    let response = ureq::get(YTDLP_URL)
+    let sums = ureq::get(format!("{RELEASE}SHA2-256SUMS"))
+        .header("User-Agent", "CICADA-Studio")
+        .call()
+        .and_then(|r| r.into_body().read_to_string())
+        .map_err(|e| format!("no se pudo comprobar yt-dlp: {e}"))?;
+    let expected = sum_for(&sums, exe_name())
+        .ok_or("yt-dlp no publicó su suma; no se usa")?
+        .to_lowercase();
+    let response = ureq::get(format!("{RELEASE}{}", exe_name()))
         .header("User-Agent", "CICADA-Studio")
         .call()
         .map_err(|e| format!("no se pudo bajar yt-dlp: {e}"))?;
@@ -73,6 +109,11 @@ pub fn fetch_ytdlp() -> Result<PathBuf, String> {
         file.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
     }
     drop(file);
+    let got = crate::update::sha256_file(&partial).map_err(|e| e.to_string())?;
+    if got != expected {
+        let _ = std::fs::remove_file(&partial);
+        return Err("el yt-dlp descargado no coincide con el publicado; no se usa".into());
+    }
     std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
     Ok(path)
 }
@@ -82,7 +123,11 @@ pub fn fetch_ytdlp() -> Result<PathBuf, String> {
 /// también sabe leer.
 pub fn arguments(url: &str, folder: &Path, ffmpeg: Option<&Path>) -> Vec<String> {
     let mut args: Vec<String> = [
+        "--ignore-config",
+        "--no-exec",
         "--no-playlist",
+        "--max-filesize",
+        MAX_SIZE,
         "--no-progress",
         "--no-warnings",
         "--restrict-filenames",
@@ -188,6 +233,8 @@ mod tests {
         let args = arguments("https://youtu.be/x", Path::new("tmp"), None);
         assert!(args.iter().any(|a| a.contains("m4a")));
         assert!(!args.iter().any(|a| a == "-x"));
+        assert!(args.iter().any(|a| a == "--ignore-config"));
+        assert!(args.iter().any(|a| a == "--no-exec"));
         assert_eq!(args.last().unwrap(), "https://youtu.be/x");
         assert_eq!(args[args.len() - 2], "--");
     }
@@ -219,5 +266,15 @@ mod tests {
             explain("ERROR: Unsupported URL: https://example.com"),
             "ese enlace no tiene un audio que se pueda bajar"
         );
+    }
+
+    #[test]
+    fn the_published_sum_is_found_by_name() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let sums = format!("{a}  yt-dlp\n{b}  yt-dlp.exe\n{a}  yt-dlp_x86.exe\n");
+        assert_eq!(sum_for(&sums, "yt-dlp.exe"), Some(b.as_str()));
+        assert_eq!(sum_for(&sums, "yt-dlp"), Some(a.as_str()));
+        assert_eq!(sum_for(&sums, "otro.exe"), None);
     }
 }

@@ -273,7 +273,7 @@ fn verify(path: &std::path::Path, release: &Release) -> Result<(), String> {
     }
 }
 
-fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
+pub(crate) fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();

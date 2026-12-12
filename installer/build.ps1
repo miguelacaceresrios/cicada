@@ -8,8 +8,11 @@
     dicen siempre lo mismo.
 #>
 param(
-    # Usar los ejecutables ya compilados en target\release.
-    [switch]$SkipBuild
+    # Usar los ejecutables ya compilados en target\<perfil>.
+    [switch]$SkipBuild,
+    # `dist` (lo que se publica: más pequeño, tarda minutos) o `release`.
+    [ValidateSet('dist', 'release')]
+    [string]$CargoProfile = 'dist'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,11 +31,11 @@ if (-not $iscc) {
 }
 
 if (-not $SkipBuild) {
-    cargo build --release -p cicada-studio -p cicada-cli --manifest-path (Join-Path $root 'Cargo.toml')
+    cargo build --profile $CargoProfile -p cicada-studio -p cicada-cli --manifest-path (Join-Path $root 'Cargo.toml')
     if ($LASTEXITCODE -ne 0) { throw 'La compilación falló: el error está justo encima.' }
 }
 
-& $iscc "/DAppVersion=$version" /Q (Join-Path $PSScriptRoot 'cicada.iss')
+& $iscc "/DAppVersion=$version" "/DProfile=$CargoProfile" /Q (Join-Path $PSScriptRoot 'cicada.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup no pudo generar el instalador.' }
 
 $setup = Join-Path $root "dist\cicada-setup-$version.exe"

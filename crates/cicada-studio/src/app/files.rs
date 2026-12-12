@@ -150,6 +150,8 @@ impl Studio {
         }
         match std::fs::read_to_string(path) {
             Ok(text) => {
+                // Lo que había al abrir es la primera versión a la que volver.
+                let _ = crate::history::snapshot(path, &text);
                 let doc = self.new_doc(Some(path.to_path_buf()), text, None);
                 self.push(doc);
             }
@@ -160,7 +162,12 @@ impl Studio {
     /// Siempre en otra pestaña: pedir una pieza nueva y no ver nada nuevo
     /// despista, aunque la de ahora esté sin tocar.
     pub(super) fn new_file(&mut self) {
-        let doc = self.new_doc(None, NEW_FILE.into(), None);
+        self.new_file_with(NEW_FILE);
+    }
+
+    /// Una pieza nueva, en una pestaña tras la actual, con `code`.
+    pub(super) fn new_file_with(&mut self, code: &str) {
+        let doc = self.new_doc(None, code.into(), None);
         self.tabs[self.tab] = self.current();
         self.tabs.insert(self.tab + 1, doc);
         self.load(self.tab + 1);
@@ -241,6 +248,7 @@ impl Studio {
         };
         match std::fs::write(&path, &self.source) {
             Ok(()) => {
+                let _ = crate::history::snapshot(&path, &self.source);
                 self.saved = self.source.clone();
                 self.path = Some(path);
                 self.scratch = None;
@@ -310,4 +318,108 @@ pub(super) fn doc_name(path: Option<&Path>, scratch: Option<&Scratch>) -> String
         || "sin título.cicada".into(),
         |n| n.to_string_lossy().into_owned(),
     )
+}
+
+/// Cada cuánto se guarda una copia de la pieza mientras se edita.
+const HISTORY_EVERY: f64 = 300.0;
+
+impl Studio {
+    /// Mientras se edita una pieza con archivo, una copia cada pocos
+    /// minutos: así hay a dónde volver aunque no se guarde.
+    pub(super) fn keep_history(&mut self, now: f64) {
+        if now - self.history_at < HISTORY_EVERY || self.screenshot.is_some() {
+            return;
+        }
+        self.history_at = now;
+        if let Some(path) = self.path.clone().filter(|_| self.dirty()) {
+            let _ = crate::history::snapshot(&path, &self.source);
+        }
+    }
+
+    /// La ventana de versiones: cada una con cuándo es y cuánto mide, y un
+    /// botón para traerla. Lo de ahora se guarda antes, así que recuperar
+    /// también se puede deshacer.
+    pub(super) fn history_window(&mut self, ctx: &egui::Context) {
+        let Some(versions) = &self.history else {
+            return;
+        };
+        let t = self.theme();
+        let now = crate::history::now();
+        let mut pick = None;
+        let mut close = false;
+        widgets::modal("versiones", t).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(
+                RichText::new("Versiones anteriores")
+                    .family(theme::bold())
+                    .size(17.0)
+                    .color(t.text),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!(
+                    "De {}. Recuperar deja lo de ahora también aquí, por si acaso.",
+                    self.name()
+                ))
+                .size(12.5)
+                .color(t.dim),
+            );
+            ui.add_space(12.0);
+            if versions.is_empty() {
+                ui.label(RichText::new("Aún no hay ninguna.").size(13.0).color(t.dim));
+            }
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for (i, (v, text)) in versions.iter().enumerate() {
+                        let same = *text == self.source;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(crate::history::ago(v.at, now))
+                                    .family(theme::bold())
+                                    .size(13.0)
+                                    .color(t.text),
+                            );
+                            let lines = text.lines().count();
+                            let note = if same {
+                                "· es lo que tienes ahora".to_string()
+                            } else {
+                                format!("· {lines} líneas")
+                            };
+                            ui.label(RichText::new(note).size(12.0).color(t.dim));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if !same && widgets::pill(ui, "recuperar", None, false, t).clicked()
+                                {
+                                    pick = Some((i, text.clone()));
+                                }
+                            });
+                        });
+                    }
+                });
+            ui.add_space(14.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::pill(ui, "cerrar", None, true, t).clicked() {
+                    close = true;
+                }
+            });
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+        });
+        if let Some((i, text)) = pick {
+            let when = crate::history::ago(versions[i].0.at, now);
+            if let Some(path) = self.path.clone() {
+                let _ = crate::history::snapshot(&path, &self.source);
+            }
+            self.source = text;
+            self.edited_at = f64::NEG_INFINITY;
+            self.info(format!(
+                "Recuperada la versión de {when}: guarda para quedártela"
+            ));
+            close = true;
+        }
+        if close {
+            self.history = None;
+        }
+    }
 }

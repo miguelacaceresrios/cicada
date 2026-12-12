@@ -104,6 +104,10 @@ impl Studio {
                             .show(ui);
                         if output.response.response.changed() {
                             self.edited_at = now;
+                            self.typed_at = output
+                                .cursor_range
+                                .filter(|r| r.is_empty())
+                                .map(|r| r.primary.index.0);
                         }
                         // Un clic en una pista o en un error: se selecciona
                         // lo que señala y se lleva a la vista.
@@ -146,6 +150,25 @@ impl Studio {
                             output.galley_pos,
                             t,
                         );
+                        if focused {
+                            // Lo mismo que `completion`, campo a campo: `self`
+                            // ya está prestado por partes en este cierre.
+                            let caret = output
+                                .cursor_range
+                                .filter(|r| r.is_empty())
+                                .map(|r| r.primary.index.0)
+                                .filter(|c| self.typed_at == Some(*c));
+                            if let Some(caret) = caret
+                                && let Some((_, items)) = editing::completions(&self.source, caret)
+                            {
+                                let at = output
+                                    .galley
+                                    .pos_from_cursor(egui::text::CCursor::new(caret))
+                                    .translate(output.galley_pos.to_vec2());
+                                let pick = self.complete_pick.min(items.len() - 1);
+                                editor::completion_menu(ui.ctx(), at, &items, pick, t);
+                            }
+                        }
                         self.editor_galley = Some((output.galley.clone(), output.galley_pos));
                     });
                 });

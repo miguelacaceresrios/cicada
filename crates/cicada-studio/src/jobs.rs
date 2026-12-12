@@ -11,6 +11,22 @@ use eframe::egui;
 
 pub const EXPORT_SAMPLE_RATE: u32 = 44_100;
 
+/// Ejecuta un trabajo y, si revienta, lo convierte en un error con mensaje.
+/// Sin esto, un fallo inesperado dentro del hilo dejaba a Studio esperando
+/// un resultado que nunca llegaba, sin decir nada.
+fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|panic| {
+        let why = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        Err(format!(
+            "algo falló por dentro ({why}). Lo que ya sonaba sigue sonando; si se repite, usa «archivo → Copiar informe»"
+        ))
+    })
+}
+
 /// Audio renderizado de una versión concreta del código.
 pub struct Loaded {
     pub generation: u64,
@@ -35,19 +51,21 @@ pub fn render_preview(
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let mut audible = program.clone();
-        for section in &mut audible.sections {
-            section.layers.retain(|l| !muted.contains(&l.track));
-        }
-        let result = cicada_audio::render_measured(&audible, sample_rate, &base_dir)
-            .map(|(audio, levels)| Loaded {
-                generation,
-                program,
-                source,
-                audio: audio.into(),
-                levels: Arc::new(levels),
-            })
-            .map_err(|e| e.to_string());
+        let result = guarded(|| {
+            let mut audible = program.clone();
+            for section in &mut audible.sections {
+                section.layers.retain(|l| !muted.contains(&l.track));
+            }
+            cicada_audio::render_measured(&audible, sample_rate, &base_dir)
+                .map(|(audio, levels)| Loaded {
+                    generation,
+                    program,
+                    source,
+                    audio: audio.into(),
+                    levels: Arc::new(levels),
+                })
+                .map_err(|e| e.to_string())
+        });
         let _ = tx.send(result);
         ctx.request_repaint();
     });
@@ -72,6 +90,31 @@ impl Export {
     }
 }
 
+/// Dónde se escribe una exportación mientras dura: al lado del archivo
+/// final y con su misma extensión (FFmpeg la necesita para saber el
+/// formato). Si algo falla a medias, lo que había antes sigue intacto.
+fn provisional(out: &Path) -> PathBuf {
+    let stem = out.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = out.extension().unwrap_or_default().to_string_lossy();
+    out.with_file_name(format!("{stem}.exportando.{ext}"))
+}
+
+/// Cambia el provisional por el final; si falló, lo borra.
+fn finish(partial: &Path, out: PathBuf, result: Result<(), String>) -> Result<PathBuf, String> {
+    match result {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&out);
+            std::fs::rename(partial, &out)
+                .map_err(|e| format!("no se pudo guardar {}: {e}", out.display()))?;
+            Ok(out)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(partial);
+            Err(e)
+        }
+    }
+}
+
 fn spawn(
     ctx: &egui::Context,
     label: &'static str,
@@ -84,7 +127,7 @@ fn spawn(
     let total = Arc::new(AtomicUsize::new(0));
     let (d, t, ctx) = (done.clone(), total.clone(), ctx.clone());
     std::thread::spawn(move || {
-        let _ = tx.send(work(&d, &t, &ctx));
+        let _ = tx.send(guarded(|| work(&d, &t, &ctx)));
         ctx.request_repaint();
     });
     Export {
@@ -104,8 +147,10 @@ pub fn export_wav(
     spawn(ctx, "Exportando WAV", move |_, _, _| {
         let audio = cicada_audio::render(&program, EXPORT_SAMPLE_RATE, &base_dir)
             .map_err(|e| e.to_string())?;
-        cicada_audio::write_wav(&out, &audio, EXPORT_SAMPLE_RATE).map_err(|e| e.to_string())?;
-        Ok(out)
+        let partial = provisional(&out);
+        let written = cicada_audio::write_wav(&partial, &audio, EXPORT_SAMPLE_RATE)
+            .map_err(|e| e.to_string());
+        finish(&partial, out, written)
     })
 }
 
@@ -116,6 +161,8 @@ pub struct VideoJob {
     pub base_dir: PathBuf,
     pub out: PathBuf,
     pub ffmpeg: PathBuf,
+    /// Tamaño y si lleva el código en pantalla: lo decide el formato elegido.
+    pub options: cicada_visual::Options,
 }
 
 pub fn export_video(ctx: &egui::Context, job: VideoJob) -> Export {
@@ -125,8 +172,9 @@ pub fn export_video(ctx: &egui::Context, job: VideoJob) -> Export {
             cicada_audio::render(&job.program, sr, &job.base_dir).map_err(|e| e.to_string())?;
         let wav = std::env::temp_dir().join(format!("cicada-studio-{}.wav", std::process::id()));
         cicada_audio::write_wav(&wav, &audio, sr).map_err(|e| e.to_string())?;
+        let partial = provisional(&job.out);
         let result = (|| {
-            let options = cicada_visual::Options::default();
+            let options = job.options;
             let mut vis = cicada_visual::Visualizer::new(
                 &job.program,
                 &job.source,
@@ -138,7 +186,7 @@ pub fn export_video(ctx: &egui::Context, job: VideoJob) -> Export {
             .map_err(|e| e.to_string())?;
             total.store(vis.frame_count(), Ordering::Relaxed);
             let encoding = cicada_visual::Encoding::default();
-            cicada_visual::encode(&mut vis, &wav, &job.out, &job.ffmpeg, &encoding, |d, _| {
+            cicada_visual::encode(&mut vis, &wav, &partial, &job.ffmpeg, &encoding, |d, _| {
                 done.store(d, Ordering::Relaxed);
                 if d % 15 == 0 {
                     ctx.request_repaint();
@@ -147,7 +195,7 @@ pub fn export_video(ctx: &egui::Context, job: VideoJob) -> Export {
             .map_err(|e| e.to_string())
         })();
         let _ = std::fs::remove_file(&wav);
-        result.map(|_| job.out)
+        finish(&partial, job.out, result.map(|_| ()))
     })
 }
 

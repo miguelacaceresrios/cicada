@@ -17,6 +17,11 @@
   #define AppVersion "0.0.0"
 #endif
 #define Root ".."
+; El perfil de Cargo de los ejecutables: `dist` para publicar, `release`
+; para instalar rápido desde el código.
+#ifndef Profile
+  #define Profile "dist"
+#endif
 #define Repo "https://github.com/miguelacaceresrios/cicada"
 
 [Setup]
@@ -105,8 +110,8 @@ Name: "path"; Description: "Usar «cicada» desde la terminal"; Flags: unchecked
 Name: "{userdocs}\CICADA"; Flags: uninsneveruninstall
 
 [Files]
-Source: "{#Root}\target\release\cicada-studio.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Root}\target\release\cicada.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\target\{#Profile}\cicada-studio.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\target\{#Profile}\cicada.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\crates\cicada-studio\assets\icon.ico"; DestDir: "{app}"; DestName: "cicada.ico"; Flags: ignoreversion
 Source: "{#Root}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 ; Los ejemplos y los audios de las guías, sin pisar los que hayas cambiado.

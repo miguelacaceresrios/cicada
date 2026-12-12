@@ -14,6 +14,9 @@ impl Studio {
     /// Tab con varias líneas seleccionadas las borraría.
     pub(super) fn editor_keys(&mut self, ui: &mut egui::Ui, id: egui::Id, now: f64) {
         let selection = self.selection(ui.ctx(), id);
+        if self.completion_keys(ui, id, selection, now) {
+            return;
+        }
         let shift = ui.input(|i| i.modifiers.shift);
         let pressed = |mods: Modifiers, key: Key| ui.input_mut(|i| i.consume_key(mods, key));
         let text = self.source.as_str();
@@ -51,6 +54,48 @@ impl Studio {
         if let Some(edit) = edit {
             self.apply_edit(ui.ctx(), id, edit, now);
         }
+    }
+
+    /// Lo que el autocompletado ofrece ahora: solo justo tras escribir, con
+    /// el cursor sin selección donde se quedó.
+    pub(super) fn completion(&self, selection: (usize, usize)) -> Option<(usize, Vec<String>)> {
+        let (a, b) = selection;
+        if a != b || self.typed_at != Some(b) {
+            return None;
+        }
+        editing::completions(&self.source, b)
+    }
+
+    /// Con el menú abierto: ↑ ↓ eligen, Tab o Intro ponen la palabra y Esc
+    /// lo cierra. Dice si se ha usado la tecla.
+    fn completion_keys(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: egui::Id,
+        selection: (usize, usize),
+        now: f64,
+    ) -> bool {
+        let Some((start, items)) = self.completion(selection) else {
+            self.complete_pick = 0;
+            return false;
+        };
+        let pressed = |key: Key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        let pick = self.complete_pick.min(items.len() - 1);
+        if pressed(Key::Escape) {
+            self.typed_at = None;
+        } else if pressed(Key::ArrowDown) {
+            self.complete_pick = (pick + 1) % items.len();
+        } else if pressed(Key::ArrowUp) {
+            self.complete_pick = (pick + items.len() - 1) % items.len();
+        } else if pressed(Key::Tab) || pressed(Key::Enter) {
+            let edit = editing::complete(&self.source, start, selection.1, &items[pick]);
+            self.apply_edit(ui.ctx(), id, edit, now);
+            self.typed_at = None;
+            self.complete_pick = 0;
+        } else {
+            return false;
+        }
+        true
     }
 
     /// La rueda sobre el código: con Alt ajusta el número que hay debajo del
@@ -153,6 +198,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
     (
         "Sonido",
         &[
+            ("Ctrl+P", "buscar cualquier comando"),
             ("F5", "reproducir o pausar"),
             ("Ctrl+L", "repetir la sección que suena"),
         ],
@@ -161,6 +207,10 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         "Editor",
         &[
             ("Tab · Mayús+Tab", "sangrar o quitar sangría"),
+            (
+                "Tab · Intro",
+                "con sugerencias abiertas, poner la palabra (Esc las cierra)",
+            ),
             ("Ctrl+/", "comentar o descomentar"),
             ("Ctrl+D", "duplicar la línea"),
             ("Alt+↑ ↓", "mover la línea"),

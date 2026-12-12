@@ -31,7 +31,9 @@ try {
         throw 'Hace falta Rust para compilar CICADA: https://rustup.rs. Si no vas a programar, descarga el instalador de GitHub.'
     }
     $build = Join-Path $PSScriptRoot 'installer\build.ps1'
-    $setup = & $build -SkipBuild:$SkipBuild | Select-Object -Last 1
+    # El perfil de todos los días: el de publicar es más pequeño pero tarda
+    # minutos en compilar.
+    $setup = & $build -SkipBuild:$SkipBuild -CargoProfile release | Select-Object -Last 1
 
     # Studio guarda lo que no se ha guardado en su sesión al cerrarse, así
     # que se le pide que se cierre y vuelve a abrirse igual que estaba.

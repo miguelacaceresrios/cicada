@@ -194,7 +194,9 @@ impl Overlay {
         (width, height): (u32, u32),
         show_code: bool,
     ) -> Overlay {
-        let s = height as f32 / 1080.0;
+        // La escala sale del lado corto: en vertical (9:16) el texto mide lo
+        // mismo que en 1080p apaisado, no casi el doble.
+        let s = width.min(height) as f32 / 1080.0;
         let lines: Vec<Vec<char>> = source
             .lines()
             // Un tabulador ocupa una columna, igual que para el lexer: así el
@@ -293,12 +295,23 @@ impl Overlay {
         }
     }
 
+    /// Vídeo vertical, para móviles.
+    fn portrait(&self) -> bool {
+        self.height as f32 > self.width as f32 * 1.2
+    }
+
     fn draw_code(&mut self, canvas: &mut Canvas, state: &FrameState) {
         let s = self.scale;
         let adv = self.code.advance();
         let line_h = 21.0 * s * 1.5;
         let (left, top, pad) = (64.0 * s, 72.0 * s, 22.0 * s);
-        let bottom = self.height as f32 - 130.0 * s;
+        // En vertical, el código ocupa la parte de arriba y deja ver las
+        // visuales debajo.
+        let bottom = if self.portrait() {
+            top + self.height as f32 * 0.4
+        } else {
+            self.height as f32 - 130.0 * s
+        };
         let visible = ((bottom - top) / line_h).floor().max(1.0);
 
         // Desplazamiento: la cabecera de la sección actual queda arriba, con
@@ -321,7 +334,8 @@ impl Overlay {
             .map(|l| l.len())
             .max()
             .unwrap_or(0) as f32;
-        let panel_w = (longest * adv + 2.0 * pad).min(self.width as f32 * 0.42);
+        let widest = if self.portrait() { 0.88 } else { 0.42 };
+        let panel_w = (longest * adv + 2.0 * pad).min(self.width as f32 * widest);
         let clip = left - pad + panel_w - adv * 0.5;
         let panel_h = visible.min(self.lines.len() as f32) * line_h + pad * 1.4;
         canvas.rect(left - pad, top - pad, panel_w, panel_h, INK, 0.6);
@@ -418,7 +432,12 @@ impl Overlay {
             .section_names
             .get(state.section)
             .map_or("", String::as_str);
-        let info = format!("   {}   {} BPM   ", self.name, self.bpm);
+        // En vertical no caben el nombre y el tempo junto al contador.
+        let info = if self.portrait() {
+            "   ".to_string()
+        } else {
+            format!("   {}   {} BPM   ", self.name, self.bpm)
+        };
         let x = canvas.text(&mut self.hud, &info, x, baseline, DIM, 1.0);
         canvas.text(&mut self.hud_bold, section, x, baseline, TEXT, 1.0);
 
@@ -445,7 +464,8 @@ impl Overlay {
         let size = 12.0 * s;
         let gap = 7.0 * s;
         let start = right - counter_w - 24.0 * s - self.beats as f32 * (size + gap);
-        for b in 0..self.beats {
+        let beats = if self.portrait() { 0 } else { self.beats };
+        for b in 0..beats {
             let bx = start + b as f32 * (size + gap);
             let (c, a) = if b == beat {
                 (ACCENT, 1.0)

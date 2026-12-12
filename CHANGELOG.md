@@ -10,6 +10,43 @@ hasta que sale una versión.
 - **Qué hay de nuevo**: la primera vez que abres una versión nueva, Studio
   te enseña lo que trae. Y al ofrecerte actualizar, ves las novedades de
   verdad, sacadas de esta misma lista.
+- **Autocompletado** en el editor: al escribir dos letras salen las
+  palabras del lenguaje y los nombres de tus pistas. ↑ ↓ eligen, Tab o
+  Intro la ponen, Esc cierra. De la elegida, una línea de para qué sirve.
+- **Plantillas**: «archivo → Nueva desde plantilla» empieza una pieza de
+  gabber, hakken, hardstyle o frenchcore, con su tempo, su kick y sus
+  secciones.
+- **Biblioteca de sonidos** («importar → Biblioteca de sonidos…»): kicks,
+  claps, bajos y leads listos. «probar» lo hace sonar aparte y «añadir» lo
+  declara en tu pieza, sin pisar ningún nombre.
+- **Versiones anteriores** («archivo → Versiones anteriores…»): una copia
+  al abrir, al guardar y cada 5 minutos mientras editas. Vuelves a
+  cualquiera con un clic, y lo de ahora queda guardado por si acaso.
+- **Exportar para redes**: vídeo apaisado (YouTube), vertical (TikTok,
+  Reels, Shorts) o cuadrado (Instagram), con el código en pantalla o sin
+  él. En vertical, el código y los datos se recolocan para que se lean.
+- **Ctrl+P**: busca cualquier cosa que haga Studio escribiendo un trozo de
+  su nombre («exp vert» → exportar vídeo vertical).
+- **Accesibilidad**, en «tema»: el tamaño de toda la interfaz (90 % a
+  130 %), un tema de **alto contraste** y **visuales calmados** (sin
+  destellos ni cortes en la vista previa).
+- **Copiar informe** («archivo → Copiar informe»): la versión, el equipo y
+  los últimos errores, listos para pegar si algo falla. No se envía nada.
+
+### Cambiado
+
+- Si Studio se cierra por un fallo, al abrirlo te lo dice, tu sesión
+  vuelve tal cual y el informe incluye qué pasó.
+- Un fallo dentro de un render ya no cierra Studio: lo que sonaba sigue
+  sonando y ves un aviso.
+- Exportar escribe primero en un archivo aparte y solo al terminar ocupa
+  su sitio: si algo falla a medias, el WAV o el vídeo que ya tenías sigue
+  intacto.
+- En equipos con poca gráfica, la vista previa pasa sola a un modo ligero
+  para que todo vaya fluido. El vídeo exportado sale igual.
+- yt-dlp se comprueba con la huella que publica, se renueva cada mes y se
+  ejecuta sin leer configuraciones del equipo: solo baja audio.
+- Los programas instalados ocupan un 10 % menos.
 
 ## 0.2.0 · 2026-12-12
 

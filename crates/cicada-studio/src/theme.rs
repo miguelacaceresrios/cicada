@@ -36,7 +36,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-pub const THEMES: [Theme; 7] = [
+pub const THEMES: [Theme; 8] = [
     Theme {
         name: "Noche",
         bg: rgb(13, 14, 21),
@@ -268,8 +268,42 @@ pub const THEMES: [Theme; 7] = [
             rgb(255, 24, 24),
         ],
     },
+    // Para ver mejor: negro puro, texto blanco y un amarillo que no se
+    // pierde. Todo pasa el contraste AAA (7:1) sobre el fondo.
+    Theme {
+        name: "Alto contraste",
+        bg: rgb(0, 0, 0),
+        editor_bg: rgb(0, 0, 0),
+        bar: rgb(12, 12, 12),
+        raised: rgb(60, 60, 60),
+        track: rgb(40, 40, 40),
+        text: rgb(255, 255, 255),
+        dim: rgb(215, 215, 215),
+        gutter: rgb(170, 170, 170),
+        ok: rgb(90, 255, 140),
+        accent: rgb(255, 221, 0),
+        sections: [
+            rgb(200, 170, 255),
+            rgb(255, 170, 80),
+            rgb(255, 221, 0),
+            rgb(110, 200, 255),
+            rgb(190, 190, 190),
+        ],
+        roles: [
+            rgb(255, 221, 0),
+            rgb(255, 255, 255),
+            rgb(255, 170, 80),
+            rgb(110, 220, 255),
+        ],
+        syntax: [
+            rgb(255, 255, 255),
+            rgb(170, 170, 170),
+            rgb(110, 220, 255),
+            rgb(255, 200, 120),
+            rgb(255, 221, 0),
+        ],
+    },
 ];
-
 /// El tema de quien todavía no ha elegido ninguno.
 pub const DEFAULT: usize = 0;
 
@@ -314,6 +348,24 @@ impl Theme {
     pub fn swatches(&self) -> [Color32; 3] {
         [self.accent, self.sections[3], self.sections[1]]
     }
+}
+
+/// El contraste entre dos colores, como lo mide la WCAG: de 1 a 21.
+#[cfg(test)]
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let ch = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 /// Texto legible sobre `bg`: negro sobre colores claros, blanco sobre oscuros.
@@ -429,4 +481,26 @@ pub fn apply(ctx: &egui::Context, t: &Theme) {
     }
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_reads_on_every_theme() {
+        for t in &THEMES {
+            assert!(contrast(t.text, t.editor_bg) >= 4.5, "{}: texto", t.name);
+        }
+        let high = THEMES.iter().find(|t| t.name == "Alto contraste").unwrap();
+        for (what, c) in [
+            ("texto", high.text),
+            ("apagado", high.dim),
+            ("acento", high.accent),
+            ("comentario", high.token(Token::Comment)),
+            ("números de línea", high.gutter),
+        ] {
+            assert!(contrast(c, high.editor_bg) >= 7.0, "alto contraste: {what}");
+        }
+    }
 }

@@ -5,12 +5,12 @@ use cicada_core::Diagnostic;
 use cicada_visual::palette::{Token, is_section_header, syntax};
 use cicada_visual::timeline::Active;
 use eframe::egui::{
-    self, Align2, FontId, Galley, Painter, Pos2, RichText, Stroke, TextFormat, Vec2, pos2,
-    text::LayoutJob,
+    self, Align2, FontId, Galley, Painter, Pos2, Rect, RichText, Stroke, TextFormat, Vec2, pos2,
+    text::LayoutJob, vec2,
 };
 
-use crate::editing;
 use crate::theme::{self, Theme};
+use crate::{editing, widgets};
 
 /// `brackets` es la pareja de corchetes (o de `< >`) que hay junto al
 /// cursor, en caracteres: se resaltan las dos.
@@ -183,4 +183,79 @@ pub fn word_help(response: &egui::Response, text: &str, galley: &Galley, origin:
         };
         ui.label(RichText::new(hint).size(11.5).color(t.dim));
     });
+}
+
+/// El menú del autocompletado, bajo el cursor (`at`, la caja del carácter):
+/// las palabras y, de la elegida, para qué sirve.
+pub fn completion_menu(ctx: &egui::Context, at: Rect, items: &[String], pick: usize, t: &Theme) {
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("autocompletado"),
+    ));
+    let font = FontId::new(13.0, theme::mono_bold());
+    let row = 20.0;
+    let help = cicada_core::words::lookup(&items[pick])
+        .filter(|w| w.word == items[pick])
+        .map(|w| {
+            w.help
+                .split(". ")
+                .next()
+                .unwrap_or(w.help)
+                .trim_end_matches('.')
+        });
+    let width = items
+        .iter()
+        .map(|w| {
+            painter
+                .layout_no_wrap(w.clone(), font.clone(), t.text)
+                .size()
+                .x
+        })
+        .fold(160.0f32, f32::max)
+        + 24.0;
+    let help_galley = help.map(|h| {
+        painter.layout(
+            h.to_string(),
+            FontId::proportional(11.5),
+            t.dim,
+            width.max(240.0) - 16.0,
+        )
+    });
+    let help_height = help_galley.as_ref().map_or(0.0, |g| g.size().y + 10.0);
+    let size = vec2(
+        width.max(if help.is_some() { 240.0 } else { 0.0 }),
+        row * items.len() as f32 + 8.0 + help_height,
+    );
+    // Debajo de la línea; si no cabe, encima.
+    let screen = ctx.content_rect();
+    let mut top = at.bottom() + 4.0;
+    if top + size.y > screen.bottom() {
+        top = at.top() - 4.0 - size.y;
+    }
+    let left = at.left().min(screen.right() - size.x - 4.0);
+    let rect = Rect::from_min_size(pos2(left, top), size);
+    painter.rect_filled(rect.expand(1.0), 7.0, t.accent.gamma_multiply(0.5));
+    painter.rect_filled(rect, 6.0, widgets::glass_solid(t));
+    for (i, word) in items.iter().enumerate() {
+        let line = Rect::from_min_size(
+            pos2(rect.left() + 4.0, rect.top() + 4.0 + row * i as f32),
+            vec2(rect.width() - 8.0, row),
+        );
+        let chosen = i == pick;
+        if chosen {
+            painter.rect_filled(line, 4.0, t.accent.gamma_multiply(0.25));
+        }
+        painter.text(
+            line.left_center() + vec2(8.0, 0.0),
+            Align2::LEFT_CENTER,
+            word,
+            font.clone(),
+            if chosen { t.text } else { t.dim },
+        );
+    }
+    if let Some(g) = help_galley {
+        let y = rect.top() + 4.0 + row * items.len() as f32 + 4.0;
+        painter.hline(rect.x_range().shrink(6.0), y, Stroke::new(1.0, t.track));
+        painter.galley(pos2(rect.left() + 8.0, y + 5.0), g, t.dim);
+    }
 }
