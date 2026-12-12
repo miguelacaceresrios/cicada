@@ -3,10 +3,15 @@
 Los cambios visibles para quien usa CICADA. Lo nuevo va en *Sin publicar*
 hasta que sale una versión.
 
-## Sin publicar
+## 0.2.0 · 2026-12-12
 
 ### Añadido
 
+- **Actualizar sin esperar**: cuando hay una versión nueva, Studio la
+  descarga sola en segundo plano y la barra ofrece **reiniciar y
+  actualizar**: un clic y listo. Si la conexión se corta, la descarga sigue
+  donde iba, y antes de instalar se comprueba la huella SHA-256 del
+  instalador.
 - **Visuales que cambian de verdad**: cada pieza saca de su `seed`, su
   título y sus nombres una paleta propia y un fondo distinto para cada
   sección, sin repetir. Cada 4 ciclos la cámara gira, se acerca o se aleja,

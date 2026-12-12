@@ -23,6 +23,19 @@ pub struct Release {
     pub notes: String,
     pub url: String,
     pub size: u64,
+    /// La huella SHA-256 del instalador, en hexadecimal: la que da GitHub
+    /// o, si no la da, dónde está publicada aparte.
+    pub sha256: Checksum,
+}
+
+/// Cómo se sabe la huella del instalador.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Checksum {
+    Known(String),
+    /// Un `.sha256` publicado junto al instalador.
+    At(String),
+    /// Versiones viejas, publicadas sin huella.
+    Missing,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +57,9 @@ struct GithubAsset {
     browser_download_url: String,
     #[serde(default)]
     size: u64,
+    /// `sha256:…`; GitHub la calcula al subir el archivo.
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 /// La última versión publicada, si es más nueva que esta y trae instalador.
@@ -77,11 +93,26 @@ fn parse(json: &str) -> Result<Option<Release>, String> {
     else {
         return Ok(None);
     };
+    let sha256 = match asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+    {
+        Some(hex) => Checksum::Known(hex.to_ascii_lowercase()),
+        None => release
+            .assets
+            .iter()
+            .find(|a| a.name == format!("{}.sha256", asset.name))
+            .map_or(Checksum::Missing, |a| {
+                Checksum::At(a.browser_download_url.clone())
+            }),
+    };
     Ok(Some(Release {
         version: release.tag_name.trim_start_matches('v').to_string(),
         notes: release.body.unwrap_or_default().trim().to_string(),
         url: asset.browser_download_url.clone(),
         size: asset.size,
+        sha256,
     }))
 }
 
@@ -97,19 +128,69 @@ pub fn newer(a: &str, b: &str) -> bool {
     parts(a) > parts(b)
 }
 
+/// Cuántas veces se reintenta una descarga que se corta antes de rendirse.
+const ATTEMPTS: u32 = 5;
+
 /// Descarga el instalador a la carpeta temporal, contando lo que lleva en
-/// `done`. Devuelve dónde quedó.
+/// `done`, y comprueba su huella. Devuelve dónde quedó.
+///
+/// Si la conexión se corta, sigue desde donde iba: lo descargado se guarda
+/// en un `.part` que sobrevive incluso a cerrar Studio.
 pub fn download(release: &Release, done: Arc<AtomicU64>) -> Result<PathBuf, String> {
-    let response = ureq::get(&release.url)
-        .header("User-Agent", "CICADA-Studio")
-        .call()
-        .map_err(describe)?;
-    let mut reader = response.into_body().into_reader();
     let path = std::env::temp_dir().join(format!("cicada-setup-{}.exe", release.version));
-    // Primero a un nombre provisional: un corte a medias no deja un
-    // instalador roto con el nombre bueno.
+    // Ya descargado y bueno de una vez anterior: no se baja otra vez.
+    if path.is_file() && verify(&path, release).is_ok() {
+        done.store(release.size, Ordering::Relaxed);
+        return Ok(path);
+    }
     let partial = path.with_extension("part");
-    let mut file = std::fs::File::create(&partial).map_err(|e| e.to_string())?;
+    let mut last = String::new();
+    for attempt in 0..ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(2 * attempt as u64));
+        }
+        match fetch(release, &partial, &done) {
+            Ok(()) => {
+                if let Err(e) = verify(&partial, release) {
+                    // Corrupto: se borra para que el siguiente intento empiece de cero.
+                    let _ = std::fs::remove_file(&partial);
+                    return Err(e);
+                }
+                std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
+                return Ok(path);
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(format!(
+        "la descarga se cortó {ATTEMPTS} veces ({last}); vuelve a intentarlo luego y seguirá donde iba"
+    ))
+}
+
+/// Un intento: pide lo que falta del `.part` y lo añade.
+fn fetch(release: &Release, partial: &std::path::Path, done: &AtomicU64) -> Result<(), String> {
+    let have = std::fs::metadata(partial).map_or(0, |m| m.len());
+    if release.size > 0 && have == release.size {
+        done.store(have, Ordering::Relaxed);
+        return Ok(());
+    }
+    let mut request = ureq::get(&release.url).header("User-Agent", "CICADA-Studio");
+    if have > 0 {
+        request = request.header("Range", &format!("bytes={have}-"));
+    }
+    let response = request.call().map_err(describe)?;
+    // 206: el servidor sigue donde iba. 200: manda todo y se empieza de cero.
+    let resumed = response.status() == 206;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(partial)
+        .map_err(|e| e.to_string())?;
+    let mut got = if resumed { have } else { 0 };
+    done.store(got, Ordering::Relaxed);
+    let mut reader = response.into_body().into_reader();
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let n = reader.read(&mut buffer).map_err(|e| e.to_string())?;
@@ -117,14 +198,58 @@ pub fn download(release: &Release, done: Arc<AtomicU64>) -> Result<PathBuf, Stri
             break;
         }
         file.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
-        done.fetch_add(n as u64, Ordering::Relaxed);
+        got += n as u64;
+        done.store(got, Ordering::Relaxed);
     }
-    drop(file);
-    if release.size > 0 && done.load(Ordering::Relaxed) != release.size {
-        return Err("la descarga se cortó a medias".into());
+    if release.size > 0 && got != release.size {
+        return Err("la conexión se cortó".into());
     }
-    std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
-    Ok(path)
+    Ok(())
+}
+
+/// Comprueba que el archivo es exactamente el instalador publicado.
+fn verify(path: &std::path::Path, release: &Release) -> Result<(), String> {
+    let expected = match &release.sha256 {
+        Checksum::Known(hex) => hex.clone(),
+        Checksum::At(url) => {
+            let mut response = ureq::get(url)
+                .header("User-Agent", "CICADA-Studio")
+                .call()
+                .map_err(describe)?;
+            let text = response.body_mut().read_to_string().map_err(describe)?;
+            // `sha256sum` escribe «huella  nombre».
+            text.split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        }
+        Checksum::Missing => return Ok(()),
+    };
+    let actual = sha256_file(path).map_err(|e| e.to_string())?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err("el instalador descargado no coincide con el publicado; no se instala".into())
+    }
+}
+
+fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Lanza el instalador sin preguntas; al terminar, vuelve a abrir Studio.
@@ -181,8 +306,38 @@ mod tests {
                 notes: "Cosas nuevas".into(),
                 url: "https://x/setup".into(),
                 size: 10,
+                sha256: Checksum::Missing,
             })
         );
+    }
+
+    #[test]
+    fn the_checksum_comes_from_github_or_from_its_file() {
+        let digest = r#"{"tag_name": "v99.0.0", "assets": [
+            {"name": "cicada-setup-99.0.0.exe", "browser_download_url": "u", "size": 1,
+             "digest": "sha256:ABC123"}]}"#;
+        assert_eq!(
+            parse(digest).unwrap().unwrap().sha256,
+            Checksum::Known("abc123".into())
+        );
+        let file = r#"{"tag_name": "v99.0.0", "assets": [
+            {"name": "cicada-setup-99.0.0.exe", "browser_download_url": "u", "size": 1},
+            {"name": "cicada-setup-99.0.0.exe.sha256", "browser_download_url": "h", "size": 1}]}"#;
+        assert_eq!(
+            parse(file).unwrap().unwrap().sha256,
+            Checksum::At("h".into())
+        );
+    }
+
+    #[test]
+    fn a_file_hashes_like_sha256sum() {
+        let path = std::env::temp_dir().join("cicada-hash-test.txt");
+        std::fs::write(&path, "abc").unwrap();
+        assert_eq!(
+            sha256_file(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

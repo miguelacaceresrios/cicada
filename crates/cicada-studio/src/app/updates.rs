@@ -1,4 +1,7 @@
 //! Avisar de una versión nueva e instalarla sin salir de Studio.
+//!
+//! En cuanto se sabe que hay una, se descarga sola en segundo plano: cuando
+//! el usuario decide actualizar, ya está lista y basta con reiniciar.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -20,6 +23,13 @@ pub(super) enum Updates {
         release: Release,
         done: Arc<AtomicU64>,
         rx: mpsc::Receiver<Result<PathBuf, String>>,
+        /// El usuario ya pulsó «actualizar»: se instala al terminar.
+        install: bool,
+    },
+    /// Descargada y comprobada: un clic y se instala.
+    Ready {
+        release: Release,
+        path: PathBuf,
     },
 }
 
@@ -28,7 +38,7 @@ impl Studio {
     pub(super) fn check_updates(&mut self, manual: bool) {
         if matches!(
             self.updates,
-            Updates::Checking { .. } | Updates::Downloading { .. }
+            Updates::Checking { .. } | Updates::Downloading { .. } | Updates::Ready { .. }
         ) {
             return;
         }
@@ -51,13 +61,13 @@ impl Studio {
                 match result {
                     Ok(Some(release)) => {
                         self.info(format!(
-                            "Hay una versión nueva de CICADA: {}. Pulsa «actualizar» arriba.",
+                            "Hay una versión nueva de CICADA, la {}. Se está descargando; te aviso cuando esté lista.",
                             release.version
                         ));
                         if manual {
                             self.update_open = true;
                         }
-                        self.updates = Updates::Available(release);
+                        self.start_download(release, false);
                     }
                     Ok(None) if manual => {
                         self.info(format!("Tienes la última versión, la {}", update::CURRENT));
@@ -67,27 +77,67 @@ impl Studio {
                     _ => {}
                 }
             }
-            Updates::Downloading { rx, release, .. } => {
-                let version = release.version.clone();
+            Updates::Downloading { rx, install, .. } => {
+                let install = *install;
                 let Ok(result) = rx.try_recv() else {
                     ctx.request_repaint_after(Duration::from_millis(100));
                     return;
                 };
-                match result.and_then(|path| update::install(&path).map_err(|e| e.to_string())) {
-                    // El instalador cierra Studio por su cuenta, pero mejor
-                    // salir ya que dejar que lo fuerce.
-                    Ok(()) => self.allow_close = true,
+                let Updates::Downloading { release, .. } =
+                    std::mem::replace(&mut self.updates, Updates::Idle)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(path) if install => self.install_update(release, path),
+                    Ok(path) => {
+                        self.info(format!(
+                            "La versión {} está lista. Pulsa «reiniciar y actualizar» arriba cuando quieras.",
+                            release.version
+                        ));
+                        self.updates = Updates::Ready { release, path };
+                    }
                     Err(e) => {
-                        self.error(format!("No se pudo actualizar a la {version}: {e}"));
-                        if let Updates::Downloading { release, .. } =
-                            std::mem::replace(&mut self.updates, Updates::Idle)
-                        {
-                            self.updates = Updates::Available(release);
+                        // En segundo plano no se molesta: queda el botón para
+                        // reintentar, y sigue donde se quedó.
+                        if install {
+                            self.error(format!("No se pudo descargar la {}: {e}", release.version));
                         }
+                        self.updates = Updates::Available(release);
                     }
                 }
             }
             _ => {}
+        }
+    }
+
+    fn start_download(&mut self, release: Release, install: bool) {
+        let done = Arc::new(AtomicU64::new(0));
+        let (tx, rx) = mpsc::channel();
+        let worker = (release.clone(), done.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(update::download(&worker.0, worker.1));
+        });
+        self.updates = Updates::Downloading {
+            release,
+            done,
+            rx,
+            install,
+        };
+    }
+
+    fn install_update(&mut self, release: Release, path: PathBuf) {
+        match update::install(&path) {
+            // El instalador cierra Studio por su cuenta, pero mejor salir ya
+            // que dejar que lo fuerce.
+            Ok(()) => self.allow_close = true,
+            Err(e) => {
+                self.error(format!(
+                    "No se pudo actualizar a la {}: {e}",
+                    release.version
+                ));
+                self.updates = Updates::Ready { release, path };
+            }
         }
     }
 
@@ -96,7 +146,25 @@ impl Studio {
         let t = self.theme();
         let label = match &self.updates {
             Updates::Available(release) => format!("actualizar a {}", release.version),
-            Updates::Downloading { .. } => "actualizando…".to_string(),
+            Updates::Downloading {
+                release,
+                done,
+                install,
+                ..
+            } => {
+                let p = done.load(Ordering::Relaxed) as f64 / release.size.max(1) as f64;
+                let what = if *install {
+                    "actualizando"
+                } else {
+                    "descargando"
+                };
+                format!(
+                    "{what} {} · {:.0}%",
+                    release.version,
+                    (p * 100.0).min(100.0)
+                )
+            }
+            Updates::Ready { .. } => "reiniciar y actualizar".to_string(),
             _ => return,
         };
         if widgets::pill(ui, &label, Some(Icon::Import), true, t)
@@ -116,7 +184,14 @@ impl Studio {
         let mut close = false;
         let mut start = false;
         let (release, progress) = match &self.updates {
-            Updates::Available(release) => (release.clone(), None),
+            Updates::Available(release) | Updates::Ready { release, .. } => (release.clone(), None),
+            // Descargando en segundo plano, sin pedir instalar: se ofrece el
+            // botón, que instalará en cuanto acabe.
+            Updates::Downloading {
+                release,
+                install: false,
+                ..
+            } => (release.clone(), None),
             Updates::Downloading { release, done, .. } => {
                 let total = release.size.max(1) as f32;
                 let p = done.load(Ordering::Relaxed) as f32 / total;
@@ -206,13 +281,20 @@ impl Studio {
             self.update_open = false;
         }
         if start {
-            let done = Arc::new(AtomicU64::new(0));
-            let (tx, rx) = mpsc::channel();
-            let worker = (release.clone(), done.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(update::download(&worker.0, worker.1));
-            });
-            self.updates = Updates::Downloading { release, done, rx };
+            match std::mem::replace(&mut self.updates, Updates::Idle) {
+                Updates::Ready { release, path } => self.install_update(release, path),
+                Updates::Downloading {
+                    release, done, rx, ..
+                } => {
+                    self.updates = Updates::Downloading {
+                        release,
+                        done,
+                        rx,
+                        install: true,
+                    }
+                }
+                _ => self.start_download(release, true),
+            }
         }
     }
 }

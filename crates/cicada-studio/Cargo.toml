@@ -21,6 +21,8 @@ serde.workspace = true
 serde_json.workspace = true
 # Para ver si hay una versión nueva y descargarla.
 ureq = "3"
+# Para comprobar que el instalador descargado es el publicado.
+sha2 = "0.10"
 
 [build-dependencies]
 winresource = "0.1"

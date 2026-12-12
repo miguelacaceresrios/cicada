@@ -47,11 +47,22 @@ jobs:
         shell: pwsh
         run: Copy-Item (Get-Item dist/cicada-setup-*.exe).FullName dist/cicada-setup.exe
 
+      # La huella de cada instalador, como la escribe sha256sum. Studio la
+      # comprueba antes de instalar una actualización.
+      - name: Huellas SHA-256
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/cicada-setup*.exe | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)" | Set-Content -NoNewline -Encoding ascii "$($_.FullName).sha256"
+          }
+
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/cicada-setup-*.exe
             dist/cicada-setup.exe
+            dist/cicada-setup*.exe.sha256
           body: |
             ## CICADA para Windows
 
@@ -60,8 +71,8 @@ jobs:
             **CICADA Studio**, abre los archivos `.cicada` con doble clic y,
             si quieres, añade la CLI `cicada` a la terminal.
 
-            Si ya tienes CICADA, Studio te avisará de esta versión y se
-            actualiza con un clic.
+            Si ya tienes CICADA, no hace falta descargar nada: Studio baja
+            esta versión solo y te ofrece **reiniciar y actualizar**.
 
             Se desinstala desde **Configuración → Aplicaciones**. Tus piezas de
             `Documentos\CICADA` no se tocan.
