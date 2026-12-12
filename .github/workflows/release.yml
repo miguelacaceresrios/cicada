@@ -57,25 +57,29 @@ jobs:
             "$hash  $($_.Name)" | Set-Content -NoNewline -Encoding ascii "$($_.FullName).sha256"
           }
 
+      # Las novedades de la versión, sacadas del CHANGELOG: es lo que Studio
+      # enseña al ofrecer la actualización.
+      - name: Novedades
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          awk -v v="$version" '/^## /{if(f)exit; f=($2==v); next} f' CHANGELOG.md > dist/novedades.md
+          cat >> dist/novedades.md <<'EOF'
+
+          ---
+
+          **¿Ya tienes CICADA?** No hace falta descargar nada: Studio baja esta
+          versión solo y te ofrece **reiniciar y actualizar**.
+
+          **¿Primera vez?** Descarga `cicada-setup.exe` y ábrelo. No pide
+          permisos de administrador. Si Windows avisa de que no está firmado,
+          pulsa «Más información» y «Ejecutar de todas formas».
+          EOF
+
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/cicada-setup-*.exe
             dist/cicada-setup.exe
             dist/cicada-setup*.exe.sha256
-          body: |
-            ## CICADA para Windows
-
-            Descarga `cicada-setup-…exe` y ábrelo: es un instalador normal,
-            sin permisos de administrador. Crea el acceso directo
-            **CICADA Studio**, abre los archivos `.cicada` con doble clic y,
-            si quieres, añade la CLI `cicada` a la terminal.
-
-            Si ya tienes CICADA, no hace falta descargar nada: Studio baja
-            esta versión solo y te ofrece **reiniciar y actualizar**.
-
-            Se desinstala desde **Configuración → Aplicaciones**. Tus piezas de
-            `Documentos\CICADA` no se tocan.
-
-            Windows puede avisar de que el instalador no está firmado: pulsa
-            «Más información» y «Ejecutar de todas formas».
+          body_path: dist/novedades.md

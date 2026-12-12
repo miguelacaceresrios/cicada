@@ -1,6 +1,6 @@
 # Primeros pasos
 
-En cinco minutos tienes un kick sonando a 200. Sin teclados ni piano roll: solo `x` y puntos.
+En cinco minutos tienes un kick sonando a 175, y al final lo subes por encima de 200. Sin teclados ni piano roll: solo `x` y puntos.
 
 ![Un patrón de kick, snare y hat sonando en CICADA](img/01.jpg)
 

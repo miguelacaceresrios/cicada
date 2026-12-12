@@ -72,6 +72,9 @@ const TABS: &str = "pestanas";
 const SEEN: &str = "guias-vistas";
 const SPLIT: &str = "division";
 const EDITOR_SIZE: &str = "letra-editor";
+/// La última versión de Studio que se abrió: si cambia, se enseñan las
+/// novedades.
+const VERSION_SEEN: &str = "version-vista";
 /// Qué parte del ancho se lleva el editor al principio, y entre qué límites.
 const DEFAULT_SPLIT: f32 = 0.48;
 const SPLIT_RANGE: (f32, f32) = (0.3, 0.62);
@@ -147,6 +150,8 @@ pub struct Studio {
     /// Si hay una versión nueva y cómo va su instalación.
     updates: Updates,
     update_open: bool,
+    /// Las novedades de esta versión, para enseñarlas una vez tras actualizar.
+    news: Option<String>,
     /// Empezar a sonar en cuanto compile: lo pide «probar» en una guía.
     autoplay: bool,
     guides: Vec<crate::guide::Guide>,
@@ -255,6 +260,17 @@ impl Studio {
             looping: None,
             updates: Updates::Idle,
             update_open: false,
+            news: {
+                // Quien ya usaba Studio tiene algo guardado; quien lo abre
+                // por primera vez no necesita novedades.
+                let before = storage.and_then(|s| {
+                    s.get_string(VERSION_SEEN)
+                        .or_else(|| s.get_string(TABS).map(|_| "anterior".to_string()))
+                });
+                let news = crate::update::news();
+                (before.is_some_and(|v| v != crate::update::CURRENT) && !news.is_empty())
+                    .then_some(news)
+            },
             autoplay: false,
             guides: crate::GUIDES
                 .iter()
@@ -797,6 +813,7 @@ impl eframe::App for Studio {
         self.import_window(&ctx);
         self.link_window(&ctx);
         self.update_window(&ctx);
+        self.news_window(&ctx);
 
         if self.playing() || self.export.is_some() || self.screenshot.is_some() {
             // Con `request_repaint()` a secas la ventana repinta tan rápido
@@ -855,6 +872,7 @@ impl eframe::App for Studio {
         storage.set_string(THEME, self.theme().name.to_string());
         storage.set_string(SPLIT, self.split.to_string());
         storage.set_string(EDITOR_SIZE, self.editor_size.to_string());
+        storage.set_string(VERSION_SEEN, crate::update::CURRENT.to_string());
     }
 }
 

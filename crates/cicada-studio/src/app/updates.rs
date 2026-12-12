@@ -175,6 +175,46 @@ impl Studio {
         }
     }
 
+    /// «Qué hay de nuevo»: una vez, la primera vez que se abre una versión.
+    pub(super) fn news_window(&mut self, ctx: &egui::Context) {
+        if self.screenshot.is_some() {
+            return;
+        }
+        let Some(news) = self.news.clone() else {
+            return;
+        };
+        let t = self.theme();
+        let mut close = false;
+        widgets::modal("novedades", t).show(ctx, |ui| {
+            ui.set_width(520.0);
+            ui.label(
+                RichText::new(format!("Qué hay de nuevo en CICADA {}", update::CURRENT))
+                    .family(theme::bold())
+                    .size(18.0)
+                    .color(t.text),
+            );
+            ui.label(
+                RichText::new("Studio se actualizó. Esto es lo que trae:")
+                    .size(12.0)
+                    .color(t.dim),
+            );
+            ui.add_space(10.0);
+            notes_box(ui, &news, 320.0, t);
+            ui.add_space(12.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::pill(ui, "¡a producir!", None, true, t).clicked() {
+                    close = true;
+                }
+            });
+            if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
+                close = true;
+            }
+        });
+        if close {
+            self.news = None;
+        }
+    }
+
     /// Qué trae la versión nueva y el botón para instalarla.
     pub(super) fn update_window(&mut self, ctx: &egui::Context) {
         if !self.update_open {
@@ -221,18 +261,8 @@ impl Studio {
             );
             if !release.notes.is_empty() {
                 ui.add_space(10.0);
-                egui::Frame::new()
-                    .fill(t.editor_bg)
-                    .corner_radius(10.0)
-                    .inner_margin(12.0)
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(220.0)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(RichText::new(&release.notes).size(12.5).color(t.text));
-                            });
-                    });
+                ui.label(RichText::new("Novedades").size(12.0).color(t.dim));
+                notes_box(ui, &release.notes, 220.0, t);
             }
             ui.add_space(14.0);
             if let Some(p) = progress {
@@ -297,4 +327,34 @@ impl Studio {
             }
         }
     }
+}
+
+/// Las novedades en un recuadro con scroll: los títulos de grupo en el color
+/// del tema y cada punto con su viñeta.
+fn notes_box(ui: &mut egui::Ui, notes: &str, height: f32, t: &Theme) {
+    egui::Frame::new()
+        .fill(t.editor_bg)
+        .corner_radius(10.0)
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for line in notes.lines().filter(|l| !l.trim().is_empty()) {
+                        if line.starts_with('•') {
+                            ui.label(RichText::new(line).size(12.5).color(t.text));
+                            ui.add_space(3.0);
+                        } else {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(line)
+                                    .family(theme::bold())
+                                    .size(12.5)
+                                    .color(t.accent),
+                            );
+                        }
+                    }
+                });
+        });
 }

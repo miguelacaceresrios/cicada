@@ -3,6 +3,14 @@
 Los cambios visibles para quien usa CICADA. Lo nuevo va en *Sin publicar*
 hasta que sale una versión.
 
+## Sin publicar
+
+### Añadido
+
+- **Qué hay de nuevo**: la primera vez que abres una versión nueva, Studio
+  te enseña lo que trae. Y al ofrecerte actualizar, ves las novedades de
+  verdad, sacadas de esta misma lista.
+
 ## 0.2.0 · 2026-12-12
 
 ### Añadido

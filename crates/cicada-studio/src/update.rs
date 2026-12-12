@@ -109,11 +109,51 @@ fn parse(json: &str) -> Result<Option<Release>, String> {
     };
     Ok(Some(Release {
         version: release.tag_name.trim_start_matches('v').to_string(),
-        notes: release.body.unwrap_or_default().trim().to_string(),
+        // El texto de la versión es Markdown: se lee igual que el CHANGELOG.
+        notes: notes(&format!("## v\n{}", release.body.unwrap_or_default()), "v"),
         url: asset.browser_download_url.clone(),
         size: asset.size,
         sha256,
     }))
+}
+
+/// Lo que cambió en esta versión, sacado del CHANGELOG que va dentro de
+/// Studio: sirve sin conexión.
+pub fn news() -> String {
+    notes(include_str!("../../../CHANGELOG.md"), CURRENT)
+}
+
+/// La sección `## <versión>` de un CHANGELOG, sin su título y lista para
+/// leer: sin marcas de Markdown y con las líneas de cada punto unidas.
+pub fn notes(changelog: &str, version: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in changelog.lines() {
+        if let Some(title) = line.strip_prefix("## ") {
+            if inside {
+                break;
+            }
+            inside = title.split_whitespace().next() == Some(version);
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let line = line.trim();
+        // Lo que va tras una raya es para la página de descargas, no para Studio.
+        if line == "---" {
+            break;
+        }
+        if let Some(group) = line.strip_prefix("### ") {
+            out.push_str(&format!("\n{group}\n"));
+        } else if let Some(item) = line.strip_prefix("- ") {
+            out.push_str(&format!("\n• {item}"));
+        } else if !line.is_empty() {
+            out.push(' ');
+            out.push_str(line);
+        }
+    }
+    out.replace("**", "").replace('`', "").trim().to_string()
 }
 
 /// `a` es una versión posterior a `b`: `v0.3.0` > `0.2.9`, `0.10.0` > `0.9.0`.
@@ -279,6 +319,22 @@ fn describe(e: ureq::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_news_are_this_versions_section() {
+        let log = "# Cambios\n\n## 0.3.0 · hoy\n\n### Añadido\n\n- **Uno**: con `x`\n  y más.\n- Dos.\n\n## 0.2.0\n\n- Viejo.\n";
+        assert_eq!(
+            notes(log, "0.3.0"),
+            "Añadido\n\n• Uno: con x y más.\n• Dos."
+        );
+        assert_eq!(notes(log, "0.2.0"), "• Viejo.");
+        assert_eq!(notes(log, "9.9.9"), "");
+        assert_eq!(notes("## v\n- Nuevo.\n\n---\n\nDescarga…", "v"), "• Nuevo.");
+        assert!(
+            !news().is_empty(),
+            "el CHANGELOG tiene la sección de {CURRENT}"
+        );
+    }
 
     #[test]
     fn versions_compare_by_number() {
