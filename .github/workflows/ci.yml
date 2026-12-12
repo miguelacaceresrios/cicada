@@ -50,6 +50,8 @@ jobs:
         shell: bash
         run: |
           cargo build --release -p cicada-cli
+          # Un patrón sin archivos no se pasa tal cual: se salta.
+          shopt -s nullglob
           for f in examples/*.cicada examples/album/*.cicada docs/guias/*.cicada; do
             ./target/release/cicada check "$f"
           done
