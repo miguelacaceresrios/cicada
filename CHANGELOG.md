@@ -5,6 +5,8 @@ hasta que sale una versión.
 
 ## Sin publicar
 
+## 0.3.0 · 2026-12-12
+
 ### Añadido
 
 - **Qué hay de nuevo**: la primera vez que abres una versión nueva, Studio
