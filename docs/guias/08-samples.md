@@ -1,10 +1,12 @@
 # Samples
 
-Traer un audio, acelerarlo y trocearlo, como en el gabber sobre temas conocidos.
+La vieja escuela del gabber: coges un tema que todos conocen, lo aceleras a 190 y lo destrozas. Aquí se hace en cuatro líneas.
+
+![Una melodía troceada sonando sobre el kick](img/08.jpg)
 
 ## Un audio
 
-`sample` toca un archivo de audio. Para traer el tuyo, pulsa **importar** arriba o arrastra el archivo a la ventana. Aquí usamos una melodía de ejemplo, de ocho notas.
+`sample` toca un archivo de audio. Para traer el tuyo, pulsa **importar** arriba o arrastra el archivo a la ventana; también vale un enlace de YouTube. Aquí usamos una melodía de ejemplo de ocho notas.
 
 ```cicada
 bpm 128
@@ -19,7 +21,7 @@ melodia x
 
 ## A tempo de hardcore
 
-`bpm 128` en la declaración dice a qué tempo está el audio, y CICADA lo acelera hasta el de la pieza.
+`bpm 128` dice a qué tempo está el audio original, y CICADA lo lleva al tempo de tu tema. Ese salto de 128 a 190 es todo el truco.
 
 ```cicada
 bpm 190
@@ -35,7 +37,7 @@ melodia x
 
 ## En trozos
 
-`trozos 8` la parte en ocho trozos iguales, y los números tocan cada uno. En orden suena igual que entera.
+`trozos 8` la parte en ocho trozos iguales, y cada número toca uno. En orden suena igual que entera; desordenada, ya es tuya.
 
 ```cicada
 bpm 190
@@ -51,7 +53,7 @@ melodia 0 1 2 3 4 5 6 7
 
 ## Tu versión
 
-Reordena y repite los trozos: ya es otro tema.
+Repite, salta y deja huecos: así se hace un bootleg.
 
 ```cicada
 bpm 190
@@ -68,8 +70,7 @@ melodia 0 0 2 ~ 4 4 [6 7] ~
 
 ## Que se derrita
 
-Para que un tema se funda con el gabber en vez de ir encima: `dist` lo
-satura, `crush` lo rompe y `pump` lo hace agacharse con cada kick.
+Para que el sample se funda con el gabber en vez de ir pegado encima: `dist` lo satura, `crush` lo rompe y `pump` lo hace agacharse con cada kick.
 
 ```cicada
 bpm 200

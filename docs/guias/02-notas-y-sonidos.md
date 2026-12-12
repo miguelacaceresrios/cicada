@@ -1,10 +1,12 @@
 # Notas y sonidos
 
-Darle un sonido a una pista y tocar notas con ella.
+Un bajo que empuja y un lead que se queda en la cabeza. Aquí creas tus sintes y les pones notas.
 
-## Dale un sonido a una pista
+![Un bajo de sierra y un lead tocando en CICADA](img/02.jpg)
 
-`bajo = synth saw` crea una pista llamada `bajo` que suena con una onda de sierra. Hay tres ondas: `saw`, `square` y `sine`.
+## Crea un sinte
+
+`bajo = synth saw` crea una pista llamada `bajo` con una onda de sierra. El nombre lo eliges tú. Hay tres ondas básicas: `saw` (sierra), `square` (cuadrada) y `sine` (senoidal).
 
 ```cicada
 bpm 180
@@ -16,11 +18,11 @@ kick x...x...x...x...
 bajo C1 C1 G0 C1
 ```
 
-> Cambia `saw` por `square` o por `sine`: square muerde, sine es suave.
+> Cambia `saw` por `square` o `sine`: la cuadrada muerde y la senoidal es un sub redondo.
 
-## Cómo se escriben las notas
+## Escribe notas
 
-La letra en mayúscula y la octava detrás: `C1` es un do grave y `C4` el do del centro del piano. El sostenido va en medio (`C#2`) y el bemol en minúscula (`Bb1`). `~` es un silencio.
+La letra va en mayúscula y la octava detrás: `C1` es un do grave, `C4` el do del medio del piano. El sostenido va en medio (`C#2`) y el bemol en minúscula (`Bb1`). `~` es silencio.
 
 Las notas se separan con espacios.
 
@@ -38,7 +40,7 @@ lead C4 ~ G4 ~ D#4 ~ G4 C5
 
 ## Dos notas en un paso
 
-`[ ]` mete varios pasos en el hueco de uno.
+Lo que va entre `[ ]` cabe en el hueco de un solo paso. Así salen los redobles y los bajos que rebotan.
 
 ```cicada
 bpm 180
@@ -53,9 +55,9 @@ hat  x x x [x x]
 
 > Prueba `[C1 C2 C1]` en el último paso del bajo.
 
-## Más fuerte o más suave
+## El volumen de cada pista
 
-`gain` sube o baja una pista. 1 es lo normal; 0.5, la mitad.
+`gain` es el fader de la pista: 1 es normal y 0.5, la mitad. En Studio también puedes arrastrar el fader de la pista y el número se escribe solo.
 
 ```cicada
 bpm 180
@@ -69,11 +71,11 @@ bajo C1 C1 G0 C1
 lead C4 ~ G4 ~
 ```
 
-> Sube el `gain` del lead a 0.6 y verás que se come al bajo.
+> Sube el lead a `gain 0.6` y oye cómo se come al bajo.
 
-## Cada ciclo, otra cosa
+## Un compás distinto cada vez
 
-Entre `<` y `>`, cada ciclo toca el siguiente elemento. Un bajo que cambia de compás en compás sin escribir una sección por compás.
+Entre `<` y `>`, cada compás toca el siguiente elemento. Un bajo que cambia de acorde sin escribir el tema entero.
 
 ```cicada
 bpm 180

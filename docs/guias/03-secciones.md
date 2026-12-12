@@ -1,10 +1,12 @@
 # Secciones
 
-Partir la pieza en intro, build, drop y break.
+Un tema no es un loop: sube, revienta y respira. Aquí lo partes en intro, build, drop y break.
 
-## Partes de un tema
+![Un drop con su fondo y la línea de tiempo de secciones](img/03.jpg)
 
-Una sección es un nombre, cuántos ciclos dura y dos puntos. Lo que suena en ella va debajo, con dos espacios delante.
+## Las partes del tema
+
+Una sección es un nombre, cuántos compases dura y dos puntos. Lo que suena en ella va debajo, con dos espacios delante.
 
 ```cicada
 bpm 190
@@ -17,11 +19,11 @@ drop 4:
   snare ....x.......x...
 ```
 
-> Mira la ventana **secciones**: cada parte tiene su color.
+> Mira la línea de tiempo abajo: cada parte tiene su color y un clic te lleva a ella.
 
 ## Energía
 
-`energy` va de 0 a 1 y le dice a las visuales cuánto empujar en esa parte.
+`energy` va de 0 a 1 y dice cuánto empuja esa parte: lo calmado que está el break o lo que revienta el drop. Las visuales se aceleran y se encienden con ella.
 
 ```cicada
 bpm 190
@@ -36,11 +38,11 @@ drop 4:
   snare ....x.......x...
 ```
 
-> Baja la energía del drop a 0.3 y mira las visuales.
+> Baja la energía del drop a 0.3 y mira cómo se apaga la imagen.
 
 ## Lo que suena siempre
 
-Una línea que no está dentro de ninguna sección suena en todas.
+Una línea fuera de las secciones suena en todas. Perfecto para el hat que no para nunca.
 
 ```cicada
 bpm 190
@@ -55,11 +57,11 @@ drop 4:
   snare ....x.......x...
 ```
 
-> Mueve el hat dentro del drop: ahora la intro queda más vacía.
+> Mete el hat dentro del drop: la intro se queda desnuda.
 
 ## Un tema entero
 
-`intro`, `build`, `drop`, `break` y `outro` cambian la escena de las visuales. `drop2` también es un drop.
+`intro`, `build`, `drop`, `break` y `outro` le dicen a CICADA qué es cada parte, y cada una se ve distinta. `drop2` también cuenta como drop.
 
 ```cicada
 bpm 190
@@ -89,4 +91,4 @@ break 4:
   bajo C2 ~ G1 ~
 ```
 
-> Renombra `break` a `outro` y cambia la escena.
+> Con `Ctrl+L` repites en bucle la parte que suena, para pulirla sin volver al principio.

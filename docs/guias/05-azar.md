@@ -1,6 +1,8 @@
 # Azar
 
-Golpes que a veces suenan, y por qué siempre suena igual.
+Que el patrón respire como si lo tocara alguien, pero que tu tema suene igual cada vez que lo pongas.
+
+![Hats y ruidos que caen al azar sobre el kick](img/05.jpg)
 
 ## A veces sí, a veces no
 
@@ -16,9 +18,9 @@ hat  x?x?x?x?x?x?x?x? gain 0.55 prob 0.7
 
 > Baja `prob` a 0.2 y el hat se vacía.
 
-## Repetir un paso
+## Repite un paso
 
-`a*n` repite un paso n veces dentro de su hueco: `?*16` son dieciséis golpes al azar.
+`a*n` repite un paso n veces dentro de su hueco: `?*16` son dieciséis golpes, cada uno a su suerte. Una lluvia de ticks sin escribirlos uno a uno.
 
 ```cicada
 bpm 200
@@ -34,7 +36,7 @@ tick ?*16 prob 0.3
 
 ## El mismo azar siempre
 
-Con la misma `seed`, el azar sale idéntico cada vez: puedes exportar mil veces y no cambia nada.
+`seed` es la semilla del azar. Con la misma, sale todo idéntico: exportas mil veces y es el mismo tema. Cambiarla es como volver a tirar los dados. También cambia los colores y los fondos de las visuales.
 
 ```cicada
 bpm 200

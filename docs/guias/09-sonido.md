@@ -1,10 +1,12 @@
 # Diseño de sonido
 
-Que cada pista suene a lo suyo: estilos de kick, notas con forma, supersaws, ondas con nombre y efectos en el orden que quieras.
+El kick de tu género, el supersaw de hardstyle, la 303 que chilla. Aquí afinas cada sonido hasta que sea el tuyo.
+
+![Un supersaw y un kick hardstyle sonando en CICADA](img/09.jpg)
 
 ## Un kick para cada género
 
-Detrás de `kick` va su estilo: `gabber`, `hardstyle`, `frenchcore`, `donk` o `techno`. Cada uno es otra receta.
+Detrás de `kick` va su estilo: `gabber`, `hardstyle`, `frenchcore`, `donk` o `techno`. Cada uno es una receta distinta, lista para sonar.
 
 ```cicada
 bpm 150
@@ -49,7 +51,7 @@ pluck C4 D#4 G4 D#4 C5 G4 D#4 C4
 
 ## Supersaw
 
-`voices` pone varias sierras por nota y `detune` las desafina entre sí: el lead gordo del hardstyle y del hard bass.
+`voices` pone varias sierras por nota y `detune` las desafina entre sí. Es el lead gordo del hardstyle y del hard bass, el que llena el festival.
 
 ```cicada
 bpm 150
@@ -79,7 +81,7 @@ acid C2 C3 C2 D#2 C2 G2 C3 A#2
 
 ## El orden de los efectos
 
-Los efectos suenan en el orden en que los escribes. Romper y luego filtrar queda oscuro; filtrar y luego romper vuelve áspero.
+Los efectos suenan en el orden en que los escribes, como pedales en fila. Romper y luego filtrar queda oscuro; filtrar y luego romper, áspero.
 
 ```cicada
 bpm 150

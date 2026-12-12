@@ -1,10 +1,12 @@
 # Primeros pasos
 
-Golpes, silencios y velocidad: lo mínimo para que suene algo.
+En cinco minutos tienes un kick sonando a 200. Sin teclados ni piano roll: solo `x` y puntos.
+
+![Un patrón de kick, snare y hat sonando en CICADA](img/01.jpg)
 
 ## Tu primer kick
 
-Cada `x` es un golpe y cada `.` un silencio. Todos los pasos de una línea reparten un ciclo: aquí hay dieciséis pasos y cuatro golpes.
+Una `x` es un golpe y un `.` es silencio. Toda la línea dura un compás: aquí hay dieciséis pasos y cuatro golpes, el bombo de siempre.
 
 ```cicada
 bpm 175
@@ -13,11 +15,11 @@ length 4
 kick x...x...x...x...
 ```
 
-> Cambia la primera `x` por `X`: ese golpe suena más fuerte. Lo que escribes se oye al momento.
+> Cambia la primera `x` por `X` (mayúscula): ese golpe pega más fuerte. Lo que escribes se oye al momento, sin parar la música.
 
-## Más instrumentos
+## Monta la batería
 
-`kick`, `snare` y `hat` existen sin declarar nada. Cada línea es una pista, y todas suenan a la vez.
+`kick`, `snare` y `hat` ya vienen listos, no hay que crearlos. Cada línea es una pista y todas suenan a la vez, como los canales de una caja de ritmos.
 
 ```cicada
 bpm 175
@@ -28,11 +30,11 @@ snare  ....x.......x...
 hat    ..x...x...x...x.
 ```
 
-> Cambia el kick a `x.x.x.x.x.x.x.x.` y el pulso se dobla.
+> Pon el kick en `x.x.x.x.x.x.x.x.`: el doble de golpes y la pista entera se acelera.
 
 ## Fuerte, flojo y a veces
 
-`X` es un golpe fuerte y `?` suena solo algunas veces.
+`X` es un acento y `?` es un golpe que a veces suena y a veces no. Con eso el hat deja de sonar a metrónomo.
 
 ```cicada
 bpm 175
@@ -43,11 +45,11 @@ snare  ....x.......x...
 hat    x?x?x?x?x?x?x?x?
 ```
 
-> Pon `?` en vez de `x` en el kick y escucha cómo tropieza.
+> Pon `?` en el kick y escucha cómo tropieza.
 
-## Más rápido
+## Súbele
 
-`bpm` es la velocidad, en golpes por minuto. El gabber vive entre 170 y 220.
+`bpm` es la velocidad. El hardcore va de 160 a 180, el gabber de 180 a 200 y el hakken pasa de 200 sin pedir permiso.
 
 ```cicada
 bpm 210
@@ -58,4 +60,4 @@ snare  ....x.......x...
 hat    x?x?x?x?x?x?x?x?
 ```
 
-> Prueba con 150 y con 230: todo se acelera a la vez.
+> Prueba 150 y luego 230: todo se mueve junto.

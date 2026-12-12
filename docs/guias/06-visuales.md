@@ -1,10 +1,12 @@
 # Visuales
 
-Qué dibuja cada pista y cada sección, con `ver`.
+Tu tema también se ve. Cada pista mueve algo en pantalla y cada sección tiene su mundo, sin que escribas nada. Aquí aprendes a decidirlo tú.
+
+![Visuales de CICADA: un fractal de colores en pleno drop](img/06.jpg)
 
 ## Cada pista se ve
 
-Sin escribir nada, el kick lanza ondas, el snare corta la imagen, el hat echa chispas y los synths agudos dibujan formas. Mira la vista previa.
+Sin escribir nada, el kick lanza ondas, el snare corta la imagen, el hat echa chispas, el bajo la hace ondular y los sintes agudos la vuelven caleidoscopio, espiral o mandala. Cada tema saca su propia paleta, y cada pocos compases la cámara gira, se acerca o se pliega en espejo.
 
 ```cicada
 bpm 195
@@ -22,7 +24,7 @@ plomo C4 [D#4 D4] G4 [C5 G4]
 
 ## Elige la forma
 
-`ver pista forma` decide qué dibuja una pista, y puede llevar color.
+`ver pista forma` decide qué dibuja una pista, y puedes añadirle un color.
 
 - formas: `onda`, `zoom`, `corte`, `chispas`, `anillo`, `caleidoscopio`, `liquido`, `espiral`, `plasma`, `mandala`, `nada`
 - colores: `rojo`, `naranja`, `amarillo`, `verde`, `cian`, `azul`, `violeta`, `rosa`, `blanco`
@@ -41,9 +43,9 @@ plomo C4 [D#4 D4] G4 [C5 G4]
 
 > Cambia `mandala` por `espiral` o por `plasma`.
 
-## Un fondo por sección
+## Un fondo para cada parte
 
-Dentro de una sección, `ver` y un fondo cambian solo esa parte. Fondos: `tunel`, `rejilla`, `rayos`, `niebla`, `fractal`, `hiperespacio`, `flor`, `portal`, `aceite`, `cubos` e `hipnosis`. Sin `ver`, cada sección elige uno por su cuenta, distinto en cada pieza.
+Dentro de una sección, `ver` y un fondo cambian solo esa parte. Hay once: `tunel`, `rejilla`, `rayos`, `niebla`, `fractal`, `hiperespacio`, `flor`, `portal`, `aceite`, `cubos` e `hipnosis`. Si no pones ninguno, cada sección elige el suyo.
 
 ```cicada
 bpm 195
@@ -62,9 +64,9 @@ drop 8:
 
 > Cambia `portal` por `cubos`, `aceite` o `hiperespacio`.
 
-## Una palabra
+## Tu nombre en pantalla
 
-`texto "…"` escribe una palabra que entra con cada golpe de la pista.
+`texto "…"` hace que una palabra entre de golpe con cada golpe de la pista.
 
 ```cicada
 bpm 195
@@ -76,4 +78,4 @@ kick  X.x.X.x.X.x.X.[xx] dist 1
 snare ....x.......x...
 ```
 
-> Escribe tu nombre en vez de GABBER.
+> Escribe tu nombre de artista en vez de GABBER.

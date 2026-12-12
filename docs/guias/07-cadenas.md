@@ -1,10 +1,12 @@
 # Cadenas
 
-Armar un fondo paso a paso, a la manera de Hydra y Strudel.
+Para cuando los fondos de serie se te quedan cortos: arma el tuyo pieza a pieza, como en un live de visuales.
+
+![Un fondo hecho con una cadena: rayas plegadas en caleidoscopio](img/07.jpg)
 
 ## Una fuente
 
-`visual drop:` arma el fondo del drop. Debajo, la primera línea es una fuente: `rayas`, `ruido`, `celdas`, `forma`, `degradado` o un fondo como `portal`.
+`visual drop:` arma el fondo del drop. La primera línea de debajo es la fuente, de donde sale la imagen: `rayas`, `ruido`, `celdas`, `forma`, `degradado` o un fondo de los de siempre, como `portal`.
 
 ```cicada
 bpm 190
@@ -20,7 +22,7 @@ drop 8:
 
 ## Paso a paso
 
-Debajo de la fuente, una cosa por línea: `caleido` hace espejos, `gira` la hace girar y `color` la tiñe.
+Debajo de la fuente, un efecto por línea, en orden, como una cadena de pedales: `caleido` lo pliega en espejos, `gira` lo hace girar y `color` lo tiñe.
 
 ```cicada
 bpm 190
@@ -37,9 +39,9 @@ drop 8:
 
 > Cambia `caleido 6` por `caleido 12`.
 
-## Que se mueva con la música
+## Que baile con la música
 
-Un número puede ser un patrón `[4 6 8 12]`, que cambia en cada paso del ciclo, o una pista: `kick*0.1` salta con el kick.
+Un número puede ser un patrón, `[4 6 8 12]`, que cambia en cada paso del compás, o una pista: `kick*0.1` salta con cada kick.
 
 ```cicada
 bpm 190
@@ -59,7 +61,7 @@ drop 8:
 
 ## Estelas
 
-`eco` deja debajo el rastro del frame anterior, acercado un poco.
+`eco` deja debajo el rastro de lo que acaba de pasar, un poco acercado. Es el efecto de túnel que se traga la imagen.
 
 ```cicada
 bpm 190

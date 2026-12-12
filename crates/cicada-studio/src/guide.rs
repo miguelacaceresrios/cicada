@@ -90,7 +90,9 @@ impl Guide {
                         None => step.tip = Some(tip.to_string()),
                     }
                 }
-            } else if line.trim().is_empty() {
+            } else if line.trim().is_empty() || line.trim_start().starts_with("![") {
+                // Las imágenes son para leer la guía fuera de Studio: dentro,
+                // el ejemplo ya suena y se ve en la vista previa.
                 flush(&mut guide, &mut paragraph);
             } else if let Some(item) = line.trim_start().strip_prefix("- ") {
                 // Cada punto de una lista, como un párrafo propio.
