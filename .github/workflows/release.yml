@@ -63,6 +63,7 @@ jobs:
         shell: bash
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "RELEASE_NAME=CICADA $version" >> "$GITHUB_ENV"
           awk -v v="$version" '/^## /{if(f)exit; f=($2==v); next} f' CHANGELOG.md > dist/novedades.md
           cat >> dist/novedades.md <<'EOF'
 
@@ -78,6 +79,8 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
+          # «CICADA 0.3.0», no la etiqueta tal cual.
+          name: ${{ env.RELEASE_NAME }}
           files: |
             dist/cicada-setup-*.exe
             dist/cicada-setup.exe
