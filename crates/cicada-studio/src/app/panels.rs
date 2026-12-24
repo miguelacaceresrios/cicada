@@ -65,7 +65,27 @@ impl Studio {
     fn wallpaper(&self, painter: &egui::Painter, screen: Rect) {
         let t = self.theme();
         painter.rect_filled(screen, 0.0, t.bg);
-        if let Some(tex) = &self.wallpaper {
+        if let Some(weave) = t.weave {
+            // La lana no cambia con la música: es tela.
+            let id = egui::Id::new(("lana", t.name));
+            let ctx = painter.ctx();
+            let tex = ctx
+                .data_mut(|d| d.get_temp::<egui::TextureHandle>(id))
+                .unwrap_or_else(|| {
+                    let options = egui::TextureOptions {
+                        wrap_mode: egui::TextureWrapMode::Repeat,
+                        ..egui::TextureOptions::LINEAR
+                    };
+                    let tex = ctx.load_texture("fieltro", widgets::knit(t.bg, weave), options);
+                    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+                    tex
+                });
+            let uv = Rect::from_min_max(
+                pos2(0.0, 0.0),
+                pos2(screen.width() / 384.0, screen.height() / 384.0),
+            );
+            painter.image(tex.id(), screen, uv, Color32::WHITE);
+        } else if let Some(tex) = &self.wallpaper {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(tex.id(), screen, uv, Color32::from_gray(150));
             let veil = Color32::from_rgba_unmultiplied(t.bg.r(), t.bg.g(), t.bg.b(), 120);

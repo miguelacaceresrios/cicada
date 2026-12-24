@@ -10,6 +10,8 @@ use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontF
 
 pub struct Theme {
     pub name: &'static str,
+    /// El punto de la lana del fondo; `None`, el fondo de la vista previa.
+    pub weave: Option<Weave>,
     pub bg: Color32,
     pub editor_bg: Color32,
     /// Barra superior.
@@ -32,13 +34,35 @@ pub struct Theme {
     syntax: [Color32; 5],
 }
 
+/// Los puntos de tejido del fondo: cada tema tiene el suyo.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Weave {
+    /// Punto jersey: filas de uves.
+    Jersey,
+    /// Punto elástico: canalé vertical.
+    Rib,
+    /// Punto arroz: granitos alternos.
+    Moss,
+    /// Espiga: uves que cambian de sentido en cada fila.
+    Chevron,
+    /// Cestería: tramos que se cruzan.
+    Basket,
+    /// Panal: una rejilla hundida.
+    Waffle,
+    /// Rombos.
+    Diamond,
+    /// Punto bobo: crestas horizontales.
+    Garter,
+}
+
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-pub const THEMES: [Theme; 8] = [
+pub const THEMES: [Theme; 9] = [
     Theme {
         name: "Noche",
+        weave: Some(Weave::Rib),
         bg: rgb(13, 14, 21),
         editor_bg: rgb(20, 21, 31),
         bar: rgb(26, 27, 38),
@@ -72,6 +96,7 @@ pub const THEMES: [Theme; 8] = [
     },
     Theme {
         name: "Lavanda",
+        weave: Some(Weave::Moss),
         bg: rgb(17, 17, 27),
         editor_bg: rgb(24, 24, 37),
         bar: rgb(30, 30, 46),
@@ -105,6 +130,7 @@ pub const THEMES: [Theme; 8] = [
     },
     Theme {
         name: "Rosa",
+        weave: Some(Weave::Chevron),
         bg: rgb(16, 14, 23),
         editor_bg: rgb(25, 23, 36),
         bar: rgb(31, 29, 46),
@@ -138,6 +164,7 @@ pub const THEMES: [Theme; 8] = [
     },
     Theme {
         name: "Clásico",
+        weave: Some(Weave::Basket),
         bg: rgb(14, 12, 13),
         editor_bg: rgb(9, 8, 9),
         bar: rgb(20, 17, 18),
@@ -171,6 +198,7 @@ pub const THEMES: [Theme; 8] = [
     },
     Theme {
         name: "Neón",
+        weave: Some(Weave::Waffle),
         bg: rgb(10, 10, 14),
         editor_bg: rgb(6, 6, 9),
         bar: rgb(15, 15, 21),
@@ -204,6 +232,7 @@ pub const THEMES: [Theme; 8] = [
     },
     Theme {
         name: "Ácido",
+        weave: Some(Weave::Diamond),
         bg: rgb(9, 10, 8),
         editor_bg: rgb(5, 6, 4),
         bar: rgb(14, 16, 12),
@@ -237,6 +266,7 @@ pub const THEMES: [Theme; 8] = [
     },
     Theme {
         name: "Rotterdam",
+        weave: Some(Weave::Garter),
         bg: rgb(0, 0, 0),
         editor_bg: rgb(0, 0, 0),
         bar: rgb(12, 12, 12),
@@ -272,6 +302,7 @@ pub const THEMES: [Theme; 8] = [
     // pierde. Todo pasa el contraste AAA (7:1) sobre el fondo.
     Theme {
         name: "Alto contraste",
+        weave: None,
         bg: rgb(0, 0, 0),
         editor_bg: rgb(0, 0, 0),
         bar: rgb(12, 12, 12),
@@ -301,6 +332,42 @@ pub const THEMES: [Theme; 8] = [
             rgb(110, 220, 255),
             rgb(255, 200, 120),
             rgb(255, 221, 0),
+        ],
+    },
+    // Como la web: fieltro turquesa, tinta azul petróleo y parches de
+    // fieltro coral, mostaza y crema cosidos encima.
+    Theme {
+        name: "Fieltro",
+        weave: Some(Weave::Jersey),
+        bg: rgb(143, 211, 201),
+        editor_bg: rgb(250, 245, 230),
+        bar: rgb(246, 239, 216),
+        raised: rgb(242, 194, 76),
+        track: rgb(214, 236, 228),
+        text: rgb(21, 66, 76),
+        dim: rgb(44, 98, 106),
+        gutter: rgb(120, 150, 148),
+        ok: rgb(46, 125, 80),
+        accent: rgb(201, 84, 58),
+        sections: [
+            rgb(31, 127, 134),
+            rgb(226, 160, 40),
+            rgb(239, 138, 114),
+            rgb(92, 170, 210),
+            rgb(150, 160, 150),
+        ],
+        roles: [
+            rgb(201, 84, 58),
+            rgb(21, 66, 76),
+            rgb(214, 150, 30),
+            rgb(31, 127, 134),
+        ],
+        syntax: [
+            rgb(21, 66, 76),
+            rgb(122, 140, 132),
+            rgb(31, 120, 128),
+            rgb(196, 88, 47),
+            rgb(176, 71, 106),
         ],
     },
 ];
@@ -342,6 +409,11 @@ impl Theme {
         let [a, b, c, d] = self.roles;
         let [e, f, g, h, _] = self.sections;
         [a, f, c, d, h, e, b, g]
+    }
+
+    /// Si es un tema claro: el texto es oscuro sobre un fondo claro.
+    pub fn is_light(&self) -> bool {
+        ink_on(self.bg) != Color32::WHITE
     }
 
     /// Los colores que lo resumen en el menú.
@@ -443,7 +515,12 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 /// Los colores de los widgets de egui: paneles, botones, menús, selección.
 pub fn apply(ctx: &egui::Context, t: &Theme) {
-    let mut v = egui::Visuals::dark();
+    let light = t.is_light();
+    let mut v = if light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
     v.panel_fill = t.bg;
     v.window_fill = t.bar;
     v.extreme_bg_color = t.editor_bg;
@@ -465,7 +542,14 @@ pub fn apply(ctx: &egui::Context, t: &Theme) {
         spread: 0,
         color: Color32::from_black_alpha(120),
     };
-    let hovered = t.raised.lerp_to_gamma(Color32::WHITE, 0.1);
+    if light {
+        // Los botones son parches cosidos: tinta encima y una puntada clara
+        // alrededor, como los enlaces de la web.
+        v.widgets.inactive.fg_stroke.color = t.text;
+        v.popup_shadow.color = Color32::from_black_alpha(50);
+        v.window_stroke = Stroke::new(1.5, t.text.gamma_multiply(0.35));
+    }
+    let hovered = t.raised.lerp_to_gamma(Color32::WHITE, 0.15);
     for (w, fill) in [
         (&mut v.widgets.inactive, t.raised),
         (&mut v.widgets.hovered, hovered),
@@ -479,8 +563,19 @@ pub fn apply(ctx: &egui::Context, t: &Theme) {
         w.bg_stroke = Stroke::NONE;
         w.corner_radius = CornerRadius::same(8);
     }
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.set_visuals_of(egui::Theme::Dark, v);
+    if light {
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered] {
+            w.bg_stroke = Stroke::new(1.0, t.editor_bg.gamma_multiply(0.9));
+            w.corner_radius = CornerRadius::same(12);
+        }
+    }
+    let mode = if light {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    };
+    ctx.set_theme(mode);
+    ctx.set_visuals_of(mode, v);
 }
 
 #[cfg(test)]

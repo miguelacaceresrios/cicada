@@ -5,6 +5,19 @@ hasta que sale una versión.
 
 ## Sin publicar
 
+### Añadido
+
+- **Tema Fieltro**: el primero claro, turquesa con parches coral, mostaza y
+  crema, como la web.
+
+### Cambiado
+
+- **Fondo de lana**: cada tema tiene su propio punto de tejido detrás de las
+  ventanas. Alto contraste sigue liso.
+- Las ventanas tapan más el fondo, para que se lea mejor.
+- **Icono nuevo**: la cara de la cigarra, más grande y clara en los tamaños
+  pequeños.
+
 ## 0.3.0 · 2026-12-12
 
 ### Añadido
