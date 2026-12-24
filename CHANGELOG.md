@@ -5,6 +5,23 @@ hasta que sale una versión.
 
 ## Sin publicar
 
+## 0.4.1 · 2026-12-24
+
+### Añadido
+
+- **Barra de avance** en el transporte, partida en las secciones de la
+  pieza: haz clic o arrastra para saltar a cualquier punto.
+- **Botón de repetir** junto al tiempo: repite la sección que suena, igual
+  que Ctrl+L. Si saltas fuera de ella, deja de repetir.
+
+### Cambiado
+
+- **Noche vuelve a ser transparente**, con la visual difuminada detrás de
+  las ventanas, como antes de la 0.4.0. Alto contraste, también.
+- **Lana de verdad en los demás temas**: punto de jersey más suave, con un
+  dibujo distinto en cada uno (rombos, zigzag, copos, rayas, cuadros…).
+- Los puntos del compás y la duración se ven mejor.
+
 ## 0.4.0 · 2026-12-24
 
 ### Añadido

@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
-use crate::theme::{self, Theme, Weave};
+use crate::theme::{self, Motif, Theme, Wool};
 
 /// Radio de las esquinas de las ventanas.
 pub const RADIUS: f32 = 12.0;
@@ -13,18 +13,20 @@ pub const RADIUS: f32 = 12.0;
 pub const BUTTON_RADIUS: f32 = 5.0;
 /// Esquinas de las islas de la barra.
 const ISLAND_RADIUS: f32 = 9.0;
-/// Cuánto tapan las ventanas: casi del todo, para que el contenido se lea
-/// claro y la lana del fondo solo se adivine.
-const GLASS_ALPHA: u8 = 242;
+/// Cuánto tapan las ventanas. Sobre la vista previa dejan pasar su color;
+/// sobre la lana tapan del todo: un tejido detrás del texto molesta.
+fn glass_alpha(t: &Theme) -> u8 {
+    if t.wool.is_some() { 255 } else { 225 }
+}
 /// El fondo de las ventanas: deja pasar un poco de lo que hay detrás.
 pub fn glass(t: &Theme) -> Color32 {
-    Color32::from_rgba_unmultiplied(t.bar.r(), t.bar.g(), t.bar.b(), GLASS_ALPHA)
+    Color32::from_rgba_unmultiplied(t.bar.r(), t.bar.g(), t.bar.b(), glass_alpha(t))
 }
 
 /// Lo que se ve de [`glass`] sobre el fondo liso, ya opaco: para tapar o
 /// fundir lo de dentro de una ventana.
 pub fn glass_solid(t: &Theme) -> Color32 {
-    let a = GLASS_ALPHA as f32 / 255.0;
+    let a = glass_alpha(t) as f32 / 255.0;
     let mix = |b: u8, f: u8| (b as f32 + (f as f32 - b as f32) * a).round() as u8;
     Color32::from_rgb(
         mix(t.bg.r(), t.bar.r()),
@@ -98,6 +100,13 @@ pub fn fade_down(painter: &egui::Painter, rect: Rect, color: Color32) {
     painter.add(mesh);
 }
 
+/// Lo que tapa el borde de una ventana detrás de un título o una pestaña.
+pub fn title_patch(painter: &egui::Painter, rect: Rect, t: &Theme) {
+    let radius = if t.wool.is_some() { 7.0 } else { 0.0 };
+    painter.rect_filled(rect, radius, t.bg);
+    painter.rect_filled(rect, radius, glass(t));
+}
+
 /// Una ventana: fondo, borde y títulos encajados en el borde de arriba,
 /// como en una terminal. `focused` pinta el borde con el color de acento.
 /// Devuelve el hueco de dentro.
@@ -122,13 +131,18 @@ pub fn window(
         let galley = painter.layout_no_wrap(text.to_string(), font.clone(), color);
         let w = galley.size().x;
         let left = if right { x - w } else { x };
-        // Se tapa el borde detrás del texto para que el título lo corte.
+        // Se tapa el borde detrás del texto para que el título lo corte. Con
+        // lana, el título entero: medio texto sobre el tejido no se lee.
+        let (above, below) = if t.wool.is_some() {
+            (9.0, 9.0)
+        } else {
+            (1.0, 2.0)
+        };
         let cut = Rect::from_min_max(
-            pos2(left - 7.0, rect.top() - 1.0),
-            pos2(left + w + 7.0, rect.top() + 2.0),
+            pos2(left - 7.0, rect.top() - above),
+            pos2(left + w + 7.0, rect.top() + below),
         );
-        painter.rect_filled(cut, 0.0, t.bg);
-        painter.rect_filled(cut, 0.0, glass(t));
+        title_patch(painter, cut, t);
         painter.galley(
             pos2(left, rect.top() - galley.size().y / 2.0),
             galley,
@@ -147,12 +161,15 @@ pub fn window(
     rect.shrink(14.0)
 }
 
-/// El fondo de lana: punto jersey, filas de uves tejidas, con la hebra
-/// torcida y un poco de pelusa. Suave, para que no compita con las
-/// ventanas. Se repite sin costuras, así que basta con una baldosa.
-pub fn knit(base: Color32, weave: Weave) -> egui::ColorImage {
-    const N: usize = 256;
-    const CELL: f32 = 16.0;
+/// Puntos por lado de la baldosa de lana. Los dibujos se repiten cada 4 u 8.
+const STITCHES: usize = 16;
+
+/// El fondo de lana: punto jersey, columnas de uves con la hebra torcida y
+/// un poco de pelusa, y el dibujo tejido con la segunda hebra. Se repite sin
+/// costuras, así que basta con una baldosa.
+pub fn knit(wool: Wool) -> egui::ColorImage {
+    const N: usize = 512;
+    const CELL: usize = N / STITCHES;
     let mut seed = 0x2545_f491_u32;
     let mut rnd = move || {
         seed ^= seed << 13;
@@ -161,128 +178,100 @@ pub fn knit(base: Color32, weave: Weave) -> egui::ColorImage {
         seed as f32 / u32::MAX as f32
     };
     // Cada punto, un poco distinto: así no parece impreso.
-    let cells = (N as f32 / CELL) as usize;
-    let jitter: Vec<f32> = (0..cells * cells).map(|_| (rnd() - 0.5) * 0.06).collect();
+    let jitter: Vec<f32> = (0..STITCHES * STITCHES)
+        .map(|_| (rnd() - 0.5) * 0.08)
+        .collect();
     let mut pixels = Vec::with_capacity(N * N);
     for y in 0..N {
         for x in 0..N {
-            let (cx, cy) = (x as f32 / CELL, y as f32 / CELL);
-            let (u, v) = (cx.fract(), cy.fract());
-            let row = cy as usize;
-            let col = cx as usize;
-            let lit = stitch_shade(weave, u, v, row, col);
-            let cell = (cy as usize % cells) * cells + cx as usize % cells;
+            let u = (x % CELL) as f32 / CELL as f32;
+            let v = (y % CELL) as f32 / CELL as f32;
+            let (lit, up) = jersey(u, v);
+            let col = x / CELL;
+            // La hebra que asoma puede ser del punto de arriba o de abajo.
+            let row = (y / CELL) as i32 - up;
+            let row = row.rem_euclid(STITCHES as i32) as usize;
+            let yarn = if in_motif(wool.motif, row, col) {
+                wool.second
+            } else {
+                wool.yarn
+            };
             // La lana teñida a mano no es pareja: manchas suaves y grandes.
-            let shade = lit - 0.04 + jitter[cell] + mottle(x, y) + (rnd() - 0.5) * 0.03;
-            // En los fondos oscuros multiplicar apenas se ve: se suma luz.
-            let f = |c: u8| (c as f32 * (1.0 + shade) + shade * 70.0).clamp(0.0, 255.0) as u8;
-            pixels.push(Color32::from_rgb(f(base.r()), f(base.g()), f(base.b())));
+            let (fx, fy) = (x as f32 / N as f32, y as f32 / N as f32);
+            let shade =
+                lit * 0.6 + jitter[row * STITCHES + col] + mottle(fx, fy) + (rnd() - 0.5) * 0.03;
+            let f = |c: u8| (c as f32 * (1.0 + shade)).clamp(0.0, 255.0) as u8;
+            pixels.push(Color32::from_rgb(f(yarn.r()), f(yarn.g()), f(yarn.b())));
         }
     }
     egui::ColorImage::new([N, N], pixels)
 }
 
-/// Punto jersey de verdad: columnas apretadas de uves, cada pata una
-/// hebra gorda y torcida que se monta sobre la de abajo, y huecos hondos
-/// entre columnas.
-fn jersey(u: f32, v: f32) -> f32 {
+/// ¿Va este punto con la segunda hebra?
+fn in_motif(motif: Motif, row: usize, col: usize) -> bool {
+    // De 0 a 4 y vuelta, cada 8 puntos.
+    let fold = |n: usize| (n % 8).abs_diff(4);
+    match motif {
+        Motif::Plain => false,
+        Motif::Seeds => (row % 4, col % 4) == (0, 0) || (row % 4, col % 4) == (2, 2),
+        Motif::Zigzag => (row + fold(col)).is_multiple_of(8),
+        Motif::Snow => {
+            const FLAKE: [&[u8; 8]; 8] = [
+                b"x..x..x.",
+                b".x.x.x..",
+                b"..xxx...",
+                b"xxx.xxx.",
+                b"..xxx...",
+                b".x.x.x..",
+                b"x..x..x.",
+                b"........",
+            ];
+            FLAKE[row % 8][col % 8] == b'x'
+        }
+        Motif::Stripes => row % 8 < 3,
+        Motif::Argyle => fold(row) + fold(col) == 4,
+        Motif::Checks => (row / 4 + col / 4).is_multiple_of(2),
+    }
+}
+
+/// Punto jersey: columnas apretadas de uves, cada pata una hebra gorda y
+/// torcida que se monta sobre la de abajo, y huecos entre columnas. Da la
+/// luz en (u, v), dentro de su celda, y de qué fila es la hebra: 0, la de la
+/// celda; 1, la de arriba; -1, la de abajo.
+fn jersey(u: f32, v: f32) -> (f32, i32) {
     use std::f32::consts::TAU;
-    let mut best: Option<(f32, f32)> = None;
-    // Las patas de la fila de arriba y la de abajo asoman en esta celda.
-    for dy in [-1.0_f32, 0.0, 1.0] {
+    let mut best: Option<(f32, f32, i32)> = None;
+    for up in [-1, 0, 1] {
         for side in [-1.0_f32, 1.0] {
-            let (px, py) = (u - (0.5 + side * 0.19), v + dy - 0.5);
+            let (px, py) = (u - (0.5 + side * 0.19), v + up as f32 - 0.5);
             let (s, c) = ((side * 0.5_f32).sin(), (side * 0.5_f32).cos());
             let along = px * s - py * c;
             let across = px * c + py * s;
             let d = (across / 0.19).powi(2) + (along / 0.66).powi(2);
             if d < 1.0 {
                 let z = (1.0 - d).sqrt();
-                // Las dos cabos de la hebra, enroscados.
+                // Los dos cabos de la hebra, enroscados.
                 let ply = ((along * 6.0 + across * 2.2) * TAU).sin();
                 let z = z * (0.82 + 0.18 * ply);
                 // La luz viene de arriba a la izquierda.
                 let lit = z.powf(0.7) * 0.5 - 0.32 - across * side * 0.3;
-                if best.is_none_or(|(bz, _)| z > bz) {
-                    best = Some((z, lit));
+                if best.is_none_or(|(bz, ..)| z > bz) {
+                    best = Some((z, lit, up));
                 }
             }
         }
     }
     // Entre columna y columna, la hendidura donde se hunde la hebra.
     let seam = -0.25 * ((-u * u / 0.004).exp() + (-(1.0 - u) * (1.0 - u) / 0.004).exp());
-    best.map_or(-0.4, |(_, lit)| lit) + seam
+    best.map_or((-0.4 + seam, 0), |(_, lit, up)| (lit + seam, up))
 }
 
-/// Manchas grandes y suaves que se repiten con la baldosa.
-fn mottle(x: usize, y: usize) -> f32 {
+/// Manchas grandes y suaves que se repiten con la baldosa; `x` e `y`, de 0 a 1.
+fn mottle(x: f32, y: f32) -> f32 {
     use std::f32::consts::TAU;
-    let (fx, fy) = (x as f32 / 256.0 * TAU, y as f32 / 256.0 * TAU);
-    ((fx * 2.0 + (fy * 3.0).sin()).sin() * (fy * 2.0 + (fx * 1.0).cos() * 1.5).cos()) * 0.06
+    let (fx, fy) = (x * TAU, y * TAU);
+    ((fx * 2.0 + (fy * 3.0).sin()).sin() * (fy * 2.0 + fx.cos() * 1.5).cos()) * 0.06
         + (fx * 5.0 + fy * 3.0).sin() * 0.02
-}
-
-/// La luz de un punto en (u, v), dentro de su celda: la hebra redonda
-/// sube, los huecos entre hebras bajan.
-fn stitch_shade(weave: Weave, u: f32, v: f32, row: usize, col: usize) -> f32 {
-    use std::f32::consts::TAU;
-    // Una hebra a lo largo de `along`, de grosor `w`: redonda y torcida.
-    let strand = |across: f32, along: f32, w: f32| -> Option<f32> {
-        let d = (across / w).abs();
-        (d < 1.0).then(|| {
-            (1.0 - d * d).sqrt() * 0.12 + ((along * 9.0 + across * 4.0) * TAU).sin() * 0.025
-        })
-    };
-    let gap = -0.07;
-    // Una uve de dos patas inclinadas, abierta hacia arriba o hacia abajo.
-    let vee = |u: f32, v: f32, flip: f32| {
-        let leg = |side: f32| {
-            let (px, py) = (u - (0.5 + side * 0.22), (v - 0.5) * flip);
-            let (s, c) = ((side * 0.55_f32).sin(), (side * 0.55_f32).cos());
-            let along = px * s + py * c;
-            let across = px * c - py * s;
-            let d = (across / 0.2).powi(2) + (along / 0.62).powi(2);
-            (d < 1.0).then(|| {
-                (1.0 - d).sqrt() * 0.12 + ((along * 9.0 + across * 4.0) * TAU).sin() * 0.025
-            })
-        };
-        leg(-1.0).or(leg(1.0)).unwrap_or(gap)
-    };
-    match weave {
-        Weave::Jersey => jersey(u, v),
-        Weave::Chevron => vee(u, v, if row.is_multiple_of(2) { 1.0 } else { -1.0 }),
-        Weave::Rib => strand(u - 0.5, v, 0.38).unwrap_or(gap),
-        Weave::Garter => strand(v - 0.5, u, 0.4).unwrap_or(gap),
-        Weave::Moss => {
-            let (x, y) = ((u * 2.0).fract() - 0.5, (v * 2.0).fract() - 0.5);
-            let odd = ((u * 2.0) as usize + (v * 2.0) as usize + row + col) % 2 == 1;
-            let r = (x * x + y * y).sqrt() / if odd { 0.42 } else { 0.3 };
-            if r < 1.0 {
-                (1.0 - r * r).sqrt() * 0.11
-            } else {
-                gap
-            }
-        }
-        Weave::Basket => {
-            // En bloques de 2×2 celdas: dos hebras tumbadas o dos de pie.
-            let flat = (row / 2 + col / 2).is_multiple_of(2);
-            let (a, b) = if flat { (v, u) } else { (u, v) };
-            strand(a.fract() - 0.5, b, 0.4).unwrap_or(gap)
-        }
-        Weave::Waffle => {
-            let edge = u.min(1.0 - u).min(v.min(1.0 - v));
-            if edge < 0.16 {
-                0.09 * (1.0 - edge / 0.16) + 0.02
-            } else {
-                -0.05 + edge * 0.05
-            }
-        }
-        Weave::Diamond => {
-            let (x, y) = (u - 0.5, v - 0.5);
-            let d = x.abs() + y.abs();
-            strand(d - 0.42, x - y, 0.13).unwrap_or(if d < 0.29 { 0.05 } else { gap })
-        }
-    }
 }
 
 /// Un bloque de la barra de arriba, flotando.

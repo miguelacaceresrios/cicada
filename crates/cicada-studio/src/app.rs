@@ -131,7 +131,9 @@ const EDITOR_SIZES: (f32, f32) = (10.0, 28.0);
 /// Lo que tarda en irse un aviso de la barra de estado. Los errores se quedan.
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
 /// Ancho del bloque de transporte, centrado en la barra superior.
-const TRANSPORT_WIDTH: f32 = 300.0;
+const TRANSPORT_WIDTH: f32 = 330.0;
+/// Los botones pequeños del transporte: parar y repetir.
+const SMALL_BUTTON: f32 = 30.0;
 /// Hueco entre ventanas, como en un escritorio en mosaico.
 const GAP: f32 = 12.0;
 const BAR_HEIGHT: f32 = 46.0;
@@ -841,6 +843,25 @@ impl Studio {
     fn toggle_play(&mut self) {
         if let Some(p) = &self.player {
             if p.is_playing() { p.pause() } else { p.play() }
+        }
+    }
+
+    /// Salta a `at`, en segundos. Salir de la sección que se repite es dejar
+    /// de repetirla.
+    fn seek(&mut self, at: f64) {
+        let outside = self.program.as_ref().is_some_and(|program| {
+            let spc = program.seconds_per_cycle();
+            self.looping
+                .and_then(|i| program.sections.get(i))
+                .is_some_and(|s| {
+                    at < s.start as f64 * spc || at >= (s.start + s.length) as f64 * spc
+                })
+        });
+        if let Some(p) = &self.player {
+            p.seek(at);
+        }
+        if outside {
+            self.set_looping(None);
         }
     }
 

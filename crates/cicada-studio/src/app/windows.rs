@@ -222,10 +222,7 @@ impl Studio {
                 (false, _) if response.hovered() => t.track,
                 (false, _) => widgets::glass(t),
             };
-            ui.painter()
-                .rect_filled(tab.expand2(vec2(3.0, 0.0)), 0.0, t.bg);
-            ui.painter()
-                .rect_filled(tab.expand2(vec2(3.0, 0.0)), 0.0, widgets::glass(t));
+            widgets::title_patch(ui.painter(), tab.expand2(vec2(3.0, 0.0)), t);
             ui.painter().rect_filled(tab, widgets::BUTTON_RADIUS, fill);
             ui.painter().galley(
                 pos2(tab.left() + 12.0, tab.center().y - galley.size().y / 2.0),
@@ -285,10 +282,7 @@ impl Studio {
         let plus = Rect::from_min_size(pos2(x, y - 11.0), vec2(22.0, 22.0));
         if plus.right() <= right {
             let response = ui.interact(plus, egui::Id::new("pestaña-nueva"), Sense::click());
-            ui.painter()
-                .rect_filled(plus.expand2(vec2(3.0, 0.0)), 0.0, t.bg);
-            ui.painter()
-                .rect_filled(plus.expand2(vec2(3.0, 0.0)), 0.0, widgets::glass(t));
+            widgets::title_patch(ui.painter(), plus.expand2(vec2(3.0, 0.0)), t);
             let color = if response.hovered() { t.accent } else { t.dim };
             if response.hovered() {
                 ui.painter().rect_filled(plus, 11.0, t.track);
@@ -656,16 +650,9 @@ impl Studio {
         );
         painter.circle_filled(pos2(head, lane.top() - 3.0), 3.5, t.text);
 
-        let mut leave_loop = false;
-        if let (Some(pos), Some(player)) = (response.interact_pointer_pos(), &self.player) {
-            let at = ((pos.x - lane.left()) / lane.width()).clamp(0.0, 1.0) as f64 * duration;
-            // Saltar fuera de la sección que se repite es dejar de repetirla.
-            if let Some(s) = self.looping.and_then(|i| program.sections.get(i)) {
-                let (start, end) = (s.start as f64 * spc, (s.start + s.length) as f64 * spc);
-                leave_loop = at < start || at >= end;
-            }
-            player.seek(at);
-        }
+        let target = response
+            .interact_pointer_pos()
+            .map(|pos| ((pos.x - lane.left()) / lane.width()).clamp(0.0, 1.0) as f64 * duration);
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if let Some(i) = loop_click {
             self.set_looping(if self.looping == Some(i) {
@@ -673,8 +660,8 @@ impl Studio {
             } else {
                 Some(i)
             });
-        } else if leave_loop {
-            self.set_looping(None);
+        } else if let Some(at) = target {
+            self.seek(at);
         }
     }
 

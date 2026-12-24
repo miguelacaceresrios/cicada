@@ -60,12 +60,12 @@ impl Studio {
         );
     }
 
-    /// Detrás de las ventanas, la vista previa desenfocada: el escritorio
-    /// cambia de color con la música.
+    /// Detrás de las ventanas, la lana del tema o, si no lleva, la vista
+    /// previa desenfocada: el escritorio cambia de color con la música.
     fn wallpaper(&self, painter: &egui::Painter, screen: Rect) {
         let t = self.theme();
         painter.rect_filled(screen, 0.0, t.bg);
-        if let Some(weave) = t.weave {
+        if let Some(wool) = t.wool {
             // La lana no cambia con la música: es tela.
             let id = egui::Id::new(("lana", t.name));
             let ctx = painter.ctx();
@@ -76,7 +76,7 @@ impl Studio {
                         wrap_mode: egui::TextureWrapMode::Repeat,
                         ..egui::TextureOptions::LINEAR
                     };
-                    let tex = ctx.load_texture("fieltro", widgets::knit(t.bg, weave), options);
+                    let tex = ctx.load_texture("fieltro", widgets::knit(wool), options);
                     ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
                     tex
                 });
@@ -421,12 +421,13 @@ impl Studio {
         );
     }
 
-    /// Parar, reproducir, el tiempo y un punto por tiempo del compás.
+    /// Parar, reproducir, el tiempo con su barra de avance y repetir la
+    /// sección que suena.
     fn transport(&mut self, ui: &mut egui::Ui) {
         let t = self.theme();
         let ready = self.player.is_some() && self.program.is_some();
-        ui.spacing_mut().item_spacing.x = 6.0;
-        if round_button(ui, Icon::Stop, 30.0, t.raised, ready, t)
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if round_button(ui, Icon::Stop, SMALL_BUTTON, t.raised, ready, t)
             .on_hover_text("Parar y volver al inicio")
             .clicked()
         {
@@ -452,24 +453,102 @@ impl Studio {
             self.toggle_play();
         }
 
-        let duration = self.player.as_ref().map_or(0.0, Player::duration);
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(clock(self.time()))
-                .family(theme::mono_bold())
-                .size(17.0)
-                .color(t.text),
+        self.progress(ui, ready);
+
+        let looping = self.looping.is_some();
+        let fill = if looping { t.accent } else { t.raised };
+        let help = if looping {
+            "Dejar de repetir · Ctrl+L"
+        } else {
+            "Repetir la sección que suena · Ctrl+L"
+        };
+        if round_button(ui, Icon::Restart, SMALL_BUTTON, fill, ready, t)
+            .on_hover_text(help)
+            .clicked()
+        {
+            self.toggle_loop_here();
+        }
+    }
+
+    /// El tiempo, el compás y, debajo, por dónde va la pieza: una barra
+    /// partida en secciones que se arrastra para saltar.
+    fn progress(&mut self, ui: &mut egui::Ui, ready: bool) {
+        let t = self.theme();
+        let width = ui.available_width() - SMALL_BUTTON - ui.spacing().item_spacing.x;
+        let (area, _) = ui.allocate_exact_size(vec2(width, 36.0), Sense::hover());
+        let row = area.top() + 12.0;
+        let time = ui.painter().text(
+            pos2(area.left(), row),
+            Align2::LEFT_CENTER,
+            clock(self.time()),
+            FontId::new(17.0, theme::mono_bold()),
+            t.text,
         );
-        ui.label(
-            RichText::new(clock(duration))
-                .monospace()
-                .size(12.0)
-                .color(t.gutter),
+        let total = self.player.as_ref().map_or(0.0, Player::duration);
+        ui.painter().text(
+            pos2(time.right() + 7.0, row + 1.5),
+            Align2::LEFT_CENTER,
+            clock(total),
+            FontId::monospace(12.0),
+            t.dim,
         );
-        ui.add_space(4.0);
-        self.beat_dots(ui);
+        // Mientras se prepara el sonido, la espera ocupa el sitio del compás:
+        // así nada se mueve.
         if self.rendering.is_some() {
-            ui.add(egui::Spinner::new().size(14.0).color(t.dim));
+            let spinner = Rect::from_center_size(pos2(area.right() - 8.0, row), vec2(14.0, 14.0));
+            ui.put(spinner, egui::Spinner::new().size(14.0).color(t.dim));
+        } else {
+            self.beat_dots(ui.painter(), pos2(area.right(), row));
+        }
+
+        let Some(program) = &self.program else { return };
+        let spc = program.seconds_per_cycle();
+        // La música, sin la cola del final, como en la ventana de secciones.
+        let music = (program.length() as f64 * spc).max(0.001);
+        let sense = if ready {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
+        let grab = area.with_min_y(area.bottom() - 14.0);
+        let response = ui.interact(grab, egui::Id::new("avance"), sense);
+        let hot = ready && (response.hovered() || response.dragged());
+        let line = Rect::from_center_size(
+            pos2(area.center().x, area.bottom() - 6.0),
+            vec2(width, if hot { 6.0 } else { 4.0 }),
+        );
+        let x = |time: f64| line.left() + (time / music).clamp(0.0, 1.0) as f32 * width;
+        let painter = ui.painter();
+        painter.rect_filled(line, 3.0, t.raised);
+        // Lo que se repite, marcado de punta a punta.
+        if let Some(s) = self.looping.and_then(|i| program.sections.get(i)) {
+            let span = x(s.start as f64 * spc)..=x((s.start + s.length) as f64 * spc);
+            let span = Rect::from_x_y_ranges(span, line.y_range());
+            painter.rect_filled(span, 3.0, t.accent.gamma_multiply(0.4));
+        }
+        let head = x(self.time());
+        painter.rect_filled(line.with_max_x(head), 3.0, t.accent);
+        for s in program.sections.iter().skip(1) {
+            let cut = pos2(x(s.start as f64 * spc), line.center().y);
+            let cut = Rect::from_center_size(cut, vec2(2.0, line.height()));
+            painter.rect_filled(cut, 0.0, widgets::glass_solid(t));
+        }
+        if hot {
+            painter.circle_filled(pos2(head, line.center().y), 5.5, t.text);
+        }
+        if !ready {
+            return;
+        }
+        let at = |pos: egui::Pos2| ((pos.x - line.left()) / width).clamp(0.0, 1.0) as f64 * music;
+        if let Some(pos) = response.hover_pos() {
+            response
+                .clone()
+                .on_hover_text_at_pointer(format!("Ir a {}", clock(at(pos))));
+        }
+        let target = response.interact_pointer_pos().map(at);
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if let Some(target) = target {
+            self.seek(target);
         }
     }
 
@@ -481,30 +560,30 @@ impl Studio {
         }
     }
 
-    /// Un punto por tiempo del compás; se enciende el que suena. Dice dónde
-    /// va la pieza, no cuánto suena.
-    fn beat_dots(&self, ui: &mut egui::Ui) {
+    /// Un punto por tiempo del compás, hasta `right`; se enciende el que
+    /// suena. Dice dónde va la pieza, no cuánto suena.
+    fn beat_dots(&self, painter: &egui::Painter, right: egui::Pos2) {
         let t = self.theme();
         let (Some(program), Some(state)) = (&self.program, &self.state) else {
             return;
         };
         let beats = program.beats.clamp(1, 8) as usize;
+        // Los compases largos se aprietan para no pisar el tiempo.
+        let step = if beats > 5 { 8.0 } else { 11.0 };
         let current = (state.cycle.fract() * beats as f64) as usize;
-        let (rect, _) = ui.allocate_exact_size(vec2(11.0 * beats as f32, 20.0), Sense::hover());
         for i in 0..beats {
-            let c = pos2(rect.left() + 5.5 + 11.0 * i as f32, rect.center().y);
+            let c = right - vec2(step * (beats - i) as f32 - step / 2.0, 0.0);
             let on = i == current && state.time > 0.0;
             let color = match (on, i) {
                 (true, 0) => t.accent,
                 (true, _) => t.text,
-                (false, _) => t.raised,
+                (false, _) => t.gutter.gamma_multiply(0.7),
             };
             let r = if i == 0 { 3.5 } else { 2.5 };
             if on {
-                ui.painter()
-                    .circle_filled(c, r + 3.0, color.gamma_multiply(0.25));
+                painter.circle_filled(c, r + 2.5, color.gamma_multiply(0.25));
             }
-            ui.painter().circle_filled(c, r, color);
+            painter.circle_filled(c, r, color);
         }
     }
 

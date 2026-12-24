@@ -10,8 +10,9 @@ use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontF
 
 pub struct Theme {
     pub name: &'static str,
-    /// El punto de la lana del fondo; `None`, el fondo de la vista previa.
-    pub weave: Option<Weave>,
+    /// La lana del fondo; `None`, el fondo transparente: la vista previa
+    /// desenfocada, que cambia de color con la música.
+    pub wool: Option<Wool>,
     pub bg: Color32,
     pub editor_bg: Color32,
     /// Barra superior.
@@ -34,25 +35,40 @@ pub struct Theme {
     syntax: [Color32; 5],
 }
 
-/// Los puntos de tejido del fondo: cada tema tiene el suyo.
+/// Un jersey de fondo: el color de la hebra, el del dibujo y el dibujo.
+/// Los dos tonos van cerca: se nota la lana, no el estampado.
+#[derive(Clone, Copy)]
+pub struct Wool {
+    pub yarn: Color32,
+    pub second: Color32,
+    pub motif: Motif,
+}
+
+/// Los dibujos que se tejen con la segunda hebra, punto a punto.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Weave {
-    /// Punto jersey: filas de uves.
-    Jersey,
-    /// Punto elástico: canalé vertical.
-    Rib,
-    /// Punto arroz: granitos alternos.
-    Moss,
-    /// Espiga: uves que cambian de sentido en cada fila.
-    Chevron,
-    /// Cestería: tramos que se cruzan.
-    Basket,
-    /// Panal: una rejilla hundida.
-    Waffle,
+pub enum Motif {
+    /// Sin dibujo.
+    Plain,
+    /// Puntitos sueltos, como los jerséis noruegos.
+    Seeds,
+    /// Zigzag suave.
+    Zigzag,
+    /// Copos de nieve.
+    Snow,
+    /// Franjas anchas.
+    Stripes,
     /// Rombos.
-    Diamond,
-    /// Punto bobo: crestas horizontales.
-    Garter,
+    Argyle,
+    /// Cuadros grandes.
+    Checks,
+}
+
+const fn wool(yarn: Color32, second: Color32, motif: Motif) -> Option<Wool> {
+    Some(Wool {
+        yarn,
+        second,
+        motif,
+    })
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -62,7 +78,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 pub const THEMES: [Theme; 9] = [
     Theme {
         name: "Noche",
-        weave: Some(Weave::Rib),
+        wool: None,
         bg: rgb(13, 14, 21),
         editor_bg: rgb(20, 21, 31),
         bar: rgb(26, 27, 38),
@@ -96,7 +112,7 @@ pub const THEMES: [Theme; 9] = [
     },
     Theme {
         name: "Lavanda",
-        weave: Some(Weave::Moss),
+        wool: wool(rgb(62, 56, 92), rgb(88, 78, 126), Motif::Seeds),
         bg: rgb(17, 17, 27),
         editor_bg: rgb(24, 24, 37),
         bar: rgb(30, 30, 46),
@@ -130,7 +146,7 @@ pub const THEMES: [Theme; 9] = [
     },
     Theme {
         name: "Rosa",
-        weave: Some(Weave::Chevron),
+        wool: wool(rgb(84, 48, 70), rgb(114, 66, 92), Motif::Zigzag),
         bg: rgb(16, 14, 23),
         editor_bg: rgb(25, 23, 36),
         bar: rgb(31, 29, 46),
@@ -164,7 +180,7 @@ pub const THEMES: [Theme; 9] = [
     },
     Theme {
         name: "Clásico",
-        weave: Some(Weave::Basket),
+        wool: wool(rgb(78, 30, 31), rgb(112, 54, 48), Motif::Snow),
         bg: rgb(14, 12, 13),
         editor_bg: rgb(9, 8, 9),
         bar: rgb(20, 17, 18),
@@ -198,7 +214,7 @@ pub const THEMES: [Theme; 9] = [
     },
     Theme {
         name: "Neón",
-        weave: Some(Weave::Waffle),
+        wool: wool(rgb(24, 42, 64), rgb(30, 68, 88), Motif::Stripes),
         bg: rgb(10, 10, 14),
         editor_bg: rgb(6, 6, 9),
         bar: rgb(15, 15, 21),
@@ -232,7 +248,7 @@ pub const THEMES: [Theme; 9] = [
     },
     Theme {
         name: "Ácido",
-        weave: Some(Weave::Diamond),
+        wool: wool(rgb(42, 54, 28), rgb(64, 82, 36), Motif::Argyle),
         bg: rgb(9, 10, 8),
         editor_bg: rgb(5, 6, 4),
         bar: rgb(14, 16, 12),
@@ -266,7 +282,7 @@ pub const THEMES: [Theme; 9] = [
     },
     Theme {
         name: "Rotterdam",
-        weave: Some(Weave::Garter),
+        wool: wool(rgb(38, 38, 42), rgb(62, 30, 32), Motif::Checks),
         bg: rgb(0, 0, 0),
         editor_bg: rgb(0, 0, 0),
         bar: rgb(12, 12, 12),
@@ -302,7 +318,7 @@ pub const THEMES: [Theme; 9] = [
     // pierde. Todo pasa el contraste AAA (7:1) sobre el fondo.
     Theme {
         name: "Alto contraste",
-        weave: None,
+        wool: None,
         bg: rgb(0, 0, 0),
         editor_bg: rgb(0, 0, 0),
         bar: rgb(12, 12, 12),
@@ -338,7 +354,7 @@ pub const THEMES: [Theme; 9] = [
     // fieltro coral, mostaza y crema cosidos encima.
     Theme {
         name: "Fieltro",
-        weave: Some(Weave::Jersey),
+        wool: wool(rgb(143, 211, 201), rgb(143, 211, 201), Motif::Plain),
         bg: rgb(143, 211, 201),
         editor_bg: rgb(250, 245, 230),
         bar: rgb(246, 239, 216),
@@ -581,6 +597,12 @@ pub fn apply(ctx: &egui::Context, t: &Theme) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_theme_is_transparent() {
+        assert_eq!(THEMES[DEFAULT].name, "Noche");
+        assert!(THEMES[DEFAULT].wool.is_none());
+    }
 
     #[test]
     fn text_reads_on_every_theme() {
