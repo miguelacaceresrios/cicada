@@ -5,6 +5,8 @@ hasta que sale una versión.
 
 ## Sin publicar
 
+## 0.4.0 · 2026-12-24
+
 ### Añadido
 
 - **Tema Fieltro**: el primero claro, turquesa con parches coral, mostaza y
